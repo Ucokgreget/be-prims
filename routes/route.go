@@ -76,6 +76,7 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 
 	superadmin.GET("/anper-admins", controllers.GetAllAdminAnper(db))
 	superadmin.POST("/anper-admins", controllers.CreateAdminAnper(db))
+	superadmin.PUT("/anper-admins/:id", controllers.UpdateAdminAnper(db))
 	superadmin.PATCH("/anper-admins/:id/reset-password", controllers.AdminAnperResetPassword(db))
 	superadmin.PATCH("/anper-admins/:id/status", controllers.UpdateAdminAnperStatus(db))
 
@@ -102,6 +103,7 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 	admin.POST("/documents/upload", upload)
 	admin.GET("/document", controllers.GetAllDocumentByCompany(db))
 	admin.GET("/document/:id", controllers.GetDocumentByIdByCompany(db))
+	admin.PATCH("/document/:id", controllers.UpdateDocument(db))
 
 	admin.GET("/admin/documents", controllers.GetAllDocuments(db))
 	api.GET("/documents", bearer, activeSession, activeCompany, controllers.GetDocumentCatalog(db))
