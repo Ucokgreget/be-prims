@@ -17,6 +17,23 @@ import (
 )
 
 func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) error {
+	var proxies []string
+	for _, value := range strings.Split(os.Getenv("TRUSTED_PROXIES"), ",") {
+		if proxy := strings.TrimSpace(value); proxy != "" {
+			proxies = append(proxies, proxy)
+		}
+	}
+	if err := router.SetTrustedProxies(proxies); err != nil {
+		return err
+	}
+	router.RedirectTrailingSlash = false // Gin's automatic redirects skip middleware.
+	router.Use(func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "SAMEORIGIN")
+		c.Header("X-XSS-Protection", "1; mode=block")
+		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
+		c.Next()
+	})
 	if origin := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGIN")); origin != "" {
 		u, err := url.Parse(origin)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
@@ -30,7 +47,7 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 				c.Header("Access-Control-Allow-Origin", origin)
 				if c.Request.Method == http.MethodOptions && c.GetHeader("Access-Control-Request-Method") != "" {
 					c.Header("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE")
-					c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+					c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-View-Token")
 					c.AbortWithStatus(http.StatusNoContent)
 					return
 				}
@@ -38,16 +55,20 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 			c.Next()
 		})
 	}
+	router.Use(middleware.APIRateLimit())
 	api := router.Group("/api/v1")
+	bearer, activeSession := middleware.AuthMiddleware(), middleware.RequireActiveSession(db)
+	activeCompany := middleware.RequireActiveCompany(db)
 
 	api.GET("/company", controllers.GetAllCompany(db))
 	api.GET("/company/:id", controllers.GetCompanyByID(db))
 
 	auth := api.Group("/auth")
 	auth.POST("/login", controllers.Login(db))
-	auth.GET("/me", middleware.AuthMiddleware(), middleware.RequireActiveCompany(db), controllers.Me(db))
+	auth.GET("/me", bearer, activeSession, activeCompany, controllers.Me(db))
+	auth.POST("/logout", bearer, activeSession, middleware.Logout(db))
 
-	superadmin := api.Group("/superadmin", middleware.AuthMiddleware(), middleware.RequireRole(models.RoleSuperAdmin))
+	superadmin := api.Group("/superadmin", bearer, activeSession, middleware.RequireRole(models.RoleSuperAdmin))
 	superadmin.GET("/companies", controllers.ListCompanies(db))
 	superadmin.POST("/companies", controllers.CreateCompany(db))
 	superadmin.PUT("/companies/:id", controllers.UpdateCompany(db))
@@ -64,9 +85,7 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 
 	// User management — ADMIN_ANPER only, tenant-scoped
 	admin := api.Group("",
-		middleware.AuthMiddleware(),
-		middleware.RequireRole(models.RoleAdminAnper),
-		middleware.RequireActiveCompany(db),
+		bearer, activeSession, middleware.RequireRole(models.RoleAdminAnper), activeCompany,
 	)
 	admin.GET("/users", controllers.ListUsers(db))
 	admin.POST("/users", controllers.CreateUser(db))
@@ -79,16 +98,19 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 	admin.PATCH("/category/:id", controllers.UpdateCategory(db))
 	admin.DELETE("/category/:id", controllers.DeleteCategory(db))
 
-	admin.POST("/document", controllers.CreateDocument(db))
+	upload := controllers.CreateDocument(db)
+	admin.POST("/document", upload)
+	admin.POST("/documents/upload", upload)
 	admin.GET("/document", controllers.GetAllDocumentByCompany(db))
 	admin.GET("/document/:id", controllers.GetDocumentByIdByCompany(db))
 	admin.PATCH("/document/:id", controllers.UpdateDocument(db))
 
-	// Endpoint tiket Manajemen Dokumen Admin (mockup hal. 6 & 7)
-	admin.GET("/documents", controllers.GetAllDocuments(db))
+	admin.GET("/admin/documents", controllers.GetAllDocuments(db))
+	api.GET("/documents", bearer, activeSession, activeCompany, controllers.GetDocumentCatalog(db))
 	// US-13-BE: data panel "Views" & "Views & Downloads" (mockup hal. 6 & 7).
-	api.GET("/documents/:id/access-logs", middleware.AuthMiddleware(), middleware.RequireActiveCompany(db), controllers.GetDocumentAccessLogs(db))
+	api.GET("/documents/:id/access-logs", bearer, activeSession, activeCompany, controllers.GetDocumentAccessLogs(db))
 	admin.GET("/admin/audit-logs", controllers.GetCompanyAuditLogs(db))
+	api.GET("/audit-logs/export", bearer, activeSession, activeCompany, controllers.ExportAuditLogs(db))
 
 	admin.GET("/tags", controllers.GetTags(db))
 	admin.POST("/tags", controllers.CreateTag(db))
@@ -103,8 +125,9 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 	api.GET("/portal/documents/:uuid/stream", controllers.StreamDocumentPdf(db, accessLog))
 
 	// Portal publikasi karyawan internal — semua role yang login
-	portal := api.Group("/portal", middleware.AuthMiddleware(), middleware.RequireActiveCompany(db))
+	portal := api.Group("/portal", bearer, activeSession, activeCompany)
 	portal.GET("/categories", controllers.GetPortalCategories(db))
+	portal.GET("/departments", controllers.ListDepartments(db))
 	portal.GET("/documents", controllers.GetPortalDocuments(db))
 	// Didaftarkan berdampingan dengan ":uuid": Gin memprioritaskan segmen statis,
 	// jadi "shared-with-me" tidak pernah jatuh ke handler detail.

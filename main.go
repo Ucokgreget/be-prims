@@ -7,7 +7,6 @@ import (
 	"be-prims/storage"
 	"log"
 	"os"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -38,14 +37,11 @@ func main() {
 		log.Fatalf("init storage gagal: %v", err)
 	}
 
-	router := gin.Default()
-	// Tanpa SetTrustedProxies Gin mempercayai SEMUA proxy (0.0.0.0/0), sehingga
-	// X-Forwarded-For bisa dipalsukan klien dan ip_address pada audit trail
-	// jadi tidak valid. Isi TRUSTED_PROXIES dengan CIDR reverse proxy internal;
-	// kosong = pakai IP koneksi langsung (aman & akurat untuk forensik).
-	if err := router.SetTrustedProxies(trustedProxies()); err != nil {
-		log.Fatalf("konfigurasi TRUSTED_PROXIES tidak valid: %v", err)
-	}
+	router := gin.New()
+	router.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipQueryString: true}), gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, _ any) {
+		log.Printf("panic pada %s (route %s)", c.Request.Method, c.FullPath())
+		c.AbortWithStatus(500)
+	}))
 
 	// Satu recorder per proses; worker-nya hidup selama aplikasi berjalan.
 	accessLog := audit.NewRecorder(db, audit.Options{})
@@ -60,23 +56,4 @@ func main() {
 	})
 
 	router.Run(":8080")
-}
-
-// trustedProxies membaca TRUSTED_PROXIES (dipisah koma). Nilai kosong berarti
-// fitur header proxy dimatikan: c.ClientIP() mengembalikan remote address apa
-// adanya, yang tidak bisa dipalsukan klien.
-func trustedProxies() []string {
-	raw := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES"))
-	if raw == "" {
-		return nil
-	}
-
-	parts := strings.Split(raw, ",")
-	proxies := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			proxies = append(proxies, p)
-		}
-	}
-	return proxies
 }

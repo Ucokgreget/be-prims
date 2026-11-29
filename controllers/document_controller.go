@@ -6,6 +6,7 @@ import (
 	"be-prims/storage"
 	"context"
 	"errors"
+	"html"
 	"log"
 	"net/http"
 	"time"
@@ -149,8 +150,8 @@ func CreateDocument(db *gorm.DB) gin.HandlerFunc {
 
 		document := models.Document{
 			UUID:            uuid.New().String(),
-			Title:           input.Title,
-			Description:     input.Description,
+			Title:           html.EscapeString(input.Title),
+			Description:     html.EscapeString(input.Description),
 			DocumentNumber:  input.DocumentNumber,
 			PublicationDate: input.PublicationDate,
 			IsPrivate:       input.IsPrivate,

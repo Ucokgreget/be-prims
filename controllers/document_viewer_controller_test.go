@@ -307,7 +307,7 @@ func TestStreamDocumentPdf(t *testing.T) {
 	newViewToken := func(t *testing.T, docUUID string, userID uint, role string) string {
 		t.Helper()
 		token, _, err := middleware.GenerateViewToken(middleware.ViewTokenClaims{
-			DocumentUUID: docUUID, UserID: userID, CompanyID: 11, Role: role,
+			DocumentUUID: docUUID, UserID: userID, CompanyID: 11, Role: role, SessionID: "viewer-test-session",
 			BadgeNumber: "1002", UserName: "Staf SDM Demo", ClientIP: "192.168.1.45",
 		})
 		if err != nil {

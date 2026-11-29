@@ -46,7 +46,7 @@ func TestAdminAnperManagement(t *testing.T) {
 	const inactive = `{"status":"inactive"}`
 	superadmin := token(t, 7, models.RoleSuperAdmin)
 	router := gin.New()
-	SetupRouter(router, nil, nil)
+	SetupRouter(router, dryRunSecurityDB(t), nil)
 	adminToken := token(t, 1, models.RoleAdminAnper)
 	call(t, router, "", "1/reset-password", body, http.StatusUnauthorized)
 	call(t, router, adminToken, "1/reset-password", body, http.StatusForbidden)

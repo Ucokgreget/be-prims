@@ -4,6 +4,7 @@ import (
 	"be-prims/middleware"
 	"be-prims/models"
 	"be-prims/request"
+	"math"
 	"net/http"
 	"time"
 
@@ -15,10 +16,18 @@ import (
 
 var validate = validator.New()
 
-const invalidCredentialMsg = "No. Badge atau Password salah."
+const (
+	invalidCredentialMsg = "Nomor Badge atau password salah."
+	selectCompanyMsg     = "Silakan pilih anak perusahaan tempat Anda terdaftar."
+	wrongCompanyMsg      = "Nomor Badge Anda tidak terdaftar di anak perusahaan yang dipilih."
+	// Valid cost-10 hash used only to perform comparable work when no account can match.
+	dummyLoginHash = "$2y$10$eW/czuEAgN4/sR8m4jnvBuEBcZRDnq1r6kkZBMrDoAi5Lu391dnH6"
+)
 
 func Login(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
 		var input request.LoginRequest
 		if err := c.ShouldBindJSON(&input); err != nil {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
@@ -36,51 +45,56 @@ func Login(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		var user models.User
-		if err := db.Preload("Department").Preload("Company").
-			Where("badge_number = ? AND company_id = ?", input.BadgeNumber, input.CompanyID).
-			First(&user).Error; err != nil {
-			// Cek apakah badge terdaftar di company lain sebelum menyimpulkan kredensial salah.
-			var count int64
-			db.Model(&models.User{}).Where("badge_number = ?", input.BadgeNumber).Count(&count)
-			if count > 0 {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-					"status":  "error",
-					"message": "No. Badge Anda tidak terdaftar di anak perusahaan ini. Silakan pilih anak perusahaan yang sesuai.",
-				})
-				return
-			}
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"status":  "error",
-				"message": invalidCredentialMsg,
-			})
+		if len(input.Password) > 72 || utf16Length(input.BadgeNumber) > 50 {
+			loginError(c, http.StatusUnauthorized, invalidCredentialMsg)
 			return
 		}
-
-		if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(input.Password)); err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"status":  "error",
-				"message": invalidCredentialMsg,
-			})
+		var companyID uint
+		if input.CompanyID != nil {
+			companyID = *input.CompanyID
+		}
+		tenant, global, err := loginCandidates(db.WithContext(c.Request.Context()), input.BadgeNumber, companyID)
+		if err != nil {
+			internalError(c)
 			return
 		}
-
+		password := []byte(input.Password)
+		tenantOK, globalOK := loginPasswordMatches(tenant, password), loginPasswordMatches(global, password)
+		var user *models.User
+		switch {
+		case tenantOK && companyID != 0 && tenant.CompanyID == companyID:
+			user = tenant
+		case globalOK && !tenantOK:
+			user = global
+		case tenantOK && !globalOK && companyID == 0:
+			loginError(c, http.StatusBadRequest, selectCompanyMsg)
+			return
+		case tenantOK && !globalOK:
+			loginError(c, http.StatusUnauthorized, wrongCompanyMsg)
+			return
+		default:
+			loginError(c, http.StatusUnauthorized, invalidCredentialMsg)
+			return
+		}
+		if user.Status != models.StatusActive {
+			loginError(c, http.StatusForbidden, "Akun Anda tidak aktif. Silakan hubungi administrator.")
+			return
+		}
 		var companyVersion int64
+		redirectTo := "/portal"
 		if user.Role != models.RoleSuperAdmin {
 			if user.Company == nil || user.Company.Status != models.StatusActive {
-				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"status": "error", "message": middleware.InactiveCompanyMessage})
+				loginError(c, http.StatusForbidden, middleware.InactiveCompanyMessage)
 				return
 			}
 			companyVersion = user.Company.AuthVersion
+			if user.Role == models.RoleAdminAnper {
+				redirectTo = "/dashboard"
+			}
+		} else {
+			redirectTo = "/superadmin/dashboard"
 		}
-		if user.Status != models.StatusActive {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-				"status":  "error",
-				"message": "Akun Anda tidak aktif. Silakan hubungi Admin Anak Perusahaan Anda.",
-			})
-			return
-		}
-
+		prepareAuthProfile(user)
 		token, expiresIn, err := middleware.GenerateToken(middleware.AuthClaims{
 			UserID:             user.Id,
 			BadgeNumber:        user.BadgeNumber,
@@ -102,17 +116,68 @@ func Login(db *gorm.DB) gin.HandlerFunc {
 		_ = db.Model(&models.User{}).Where("id = ?", user.Id).UpdateColumn("last_login_at", now).Error
 		user.LastLoginAt = &now
 
-		user.Password = ""
 		c.JSON(http.StatusOK, gin.H{
 			"status":  "success",
 			"message": "Login berhasil.",
 			"data": gin.H{
-				"token":      token,
-				"token_type": "Bearer",
-				"expires_in": expiresIn,
-				"user":       user,
+				"token":       token,
+				"token_type":  "Bearer",
+				"expires_in":  expiresIn,
+				"redirect_to": redirectTo,
+				"user":        user,
 			},
 		})
+	}
+}
+
+// A badge is unique per company, not across tenants. A fallback tenant candidate
+// can prove a credential for a remediation message, but cannot grant a session.
+func loginCandidates(db *gorm.DB, badge string, companyID uint) (tenant, global *models.User, err error) {
+	base := db.Where("badge_number = ?", badge).Session(&gorm.Session{})
+	tenantQuery := base.Preload("Company").Preload("Department").
+		Where("role IN ?", []string{models.RoleAdminAnper, models.RoleKaryawan}).Limit(2).Session(&gorm.Session{})
+	var matches []models.User
+	if companyID > 0 && uint64(companyID) <= math.MaxInt64 {
+		if err := tenantQuery.Where("company_id = ?", companyID).Find(&matches).Error; err != nil {
+			return nil, nil, err
+		}
+	}
+	if len(matches) == 0 {
+		if err := tenantQuery.Find(&matches).Error; err != nil {
+			return nil, nil, err
+		}
+	}
+	if len(matches) == 1 && (matches[0].Role == models.RoleAdminAnper || matches[0].Role == models.RoleKaryawan) {
+		tenant = &matches[0]
+	}
+	var globalMatches []models.User
+	if err := base.Where("role = ?", models.RoleSuperAdmin).Limit(2).Find(&globalMatches).Error; err != nil {
+		return nil, nil, err
+	}
+	if len(globalMatches) == 1 && globalMatches[0].Role == models.RoleSuperAdmin {
+		global = &globalMatches[0]
+	}
+	return tenant, global, nil
+}
+
+func loginPasswordMatches(user *models.User, password []byte) bool {
+	hash := dummyLoginHash
+	if user != nil {
+		hash = user.Password
+	}
+	err := bcrypt.CompareHashAndPassword([]byte(hash), password)
+	return err == nil && user != nil
+}
+
+func loginError(c *gin.Context, status int, message string) {
+	c.AbortWithStatusJSON(status, gin.H{"status": "error", "message": message})
+}
+
+func prepareAuthProfile(user *models.User) {
+	user.Password = ""
+	if user.Role == models.RoleSuperAdmin {
+		user.CompanyID, user.Company = 0, nil
+		user.DepartmentID, user.Department = nil, nil
 	}
 }
 
@@ -132,7 +197,7 @@ func Me(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		user.Password = ""
+		prepareAuthProfile(&user)
 		c.JSON(http.StatusOK, gin.H{
 			"status":  "success",
 			"message": "OK",

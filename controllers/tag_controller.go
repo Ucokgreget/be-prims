@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"html"
 	"net/http"
 	"strings"
 
@@ -54,7 +55,7 @@ func CreateTag(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		name := strings.TrimSpace(input.Name)
+		name := html.EscapeString(strings.TrimSpace(input.Name))
 
 		var tag models.Tag
 		if err := db.Where("LOWER(name) = LOWER(?)", name).First(&tag).Error; err != nil {
@@ -66,7 +67,7 @@ func CreateTag(db *gorm.DB) gin.HandlerFunc {
 				return
 			}
 			// belum ada → buat baru
-			tag = models.Tag{Name: name, Description: input.Description}
+			tag = models.Tag{Name: name, Description: html.EscapeString(input.Description)}
 			if err := db.Create(&tag).Error; err != nil {
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 					"status":  "error",
