@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"strconv"
 
@@ -90,6 +91,10 @@ func CreateCategory(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
+		input.Name = html.EscapeString(input.Name)
+		if input.Description != nil {
+			*input.Description = html.EscapeString(*input.Description)
+		}
 		// ponytail: cek duplikat saat create; unique index (company_id, name) menutup race dan duplikat lewat update.
 		var existingCategory models.Category
 		err := middleware.TenantDB(c, db).Model(&existingCategory).
@@ -185,10 +190,11 @@ func UpdateCategory(db *gorm.DB) gin.HandlerFunc {
 
 		var fields []string
 		if input.Name != nil {
-			category.Name = *input.Name
+			category.Name = html.EscapeString(*input.Name)
 			fields = append(fields, "Name")
 		}
 		if input.Description != nil {
+			*input.Description = html.EscapeString(*input.Description)
 			category.Description = input.Description
 			fields = append(fields, "Description")
 		}

@@ -1,11 +1,13 @@
 package controllers
 
 import (
+	"html"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"be-prims/audit"
 	"be-prims/middleware"
@@ -65,40 +67,10 @@ func GetCompanyAuditLogs(db *gorm.DB) gin.HandlerFunc {
 			Joins("JOIN documents AS d ON d.id = l.document_id").
 			Joins("LEFT JOIN users AS u ON u.id = l.user_id AND u.company_id = d.company_id").
 			Where("d.company_id = ? AND l.action IN (?, ?)", companyID, audit.ActionView, audit.ActionDownload)
-		if action := c.Query("action"); action != "" {
-			if action != audit.ActionView && action != audit.ActionDownload {
-				badFilter("action harus VIEW atau DOWNLOAD")
-				return
-			}
-			base = base.Where("l.action = ?", action)
-		}
-		if search := strings.TrimSpace(c.Query("search")); search != "" {
-			pattern := "%" + auditSearchEscaper.Replace(search) + "%"
-			base = base.Where("(u.name LIKE ? ESCAPE '~' OR u.badge_number LIKE ? ESCAPE '~' OR d.title LIKE ? ESCAPE '~' OR d.document_number LIKE ? ESCAPE '~')",
-				pattern, pattern, pattern, pattern)
-		}
-
-		var dates [2]*time.Time
-		for i, key := range []string{"start_date", "end_date"} {
-			if raw, present := c.GetQuery(key); present {
-				day, err := time.ParseInLocation(time.DateOnly, raw, wibZone)
-				if err != nil || day.UTC().Year() < 1 || day.Format(time.DateOnly) != raw {
-					badFilter(key + " harus berformat YYYY-MM-DD")
-					return
-				}
-				dates[i] = &day
-			}
-		}
-		from, to := dates[0], dates[1]
-		if from != nil && to != nil && to.Before(*from) {
-			badFilter("end_date tidak boleh lebih awal dari start_date")
+		base, message := filterAuditLogs(c, base, true)
+		if message != "" {
+			badFilter(message)
 			return
-		}
-		if from != nil {
-			base = base.Where("l.accessed_at >= ?", from.UTC())
-		}
-		if to != nil {
-			base = base.Where("l.accessed_at < ?", to.AddDate(0, 0, 1).UTC())
 		}
 
 		var summary companyAuditSummary
@@ -129,4 +101,53 @@ func GetCompanyAuditLogs(db *gorm.DB) gin.HandlerFunc {
 			},
 		})
 	}
+}
+
+func filterAuditLogs(c *gin.Context, base *gorm.DB, searchDocumentNumber bool) (*gorm.DB, string) {
+	if action := c.Query("action"); action != "" {
+		if action != audit.ActionView && action != audit.ActionDownload {
+			return nil, "action harus VIEW atau DOWNLOAD"
+		}
+		base = base.Where("l.action = ?", action)
+	}
+	if search := strings.TrimSpace(c.Query("search")); search != "" {
+		if !utf8.ValidString(search) || utf8.RuneCountInString(search) > 200 || strings.ContainsRune(search, 0) {
+			return nil, "search harus berupa teks dengan maksimal 200 karakter"
+		}
+		pattern := "%" + auditSearchEscaper.Replace(search) + "%"
+		condition := "u.name LIKE ? ESCAPE '~' OR u.badge_number LIKE ? ESCAPE '~' OR d.title LIKE ? ESCAPE '~'"
+		args := []any{pattern, pattern, pattern}
+		if searchDocumentNumber {
+			condition += " OR d.document_number LIKE ? ESCAPE '~'"
+			args = append(args, pattern)
+		}
+		if encoded := html.EscapeString(search); encoded != search {
+			pattern := "%" + auditSearchEscaper.Replace(encoded) + "%"
+			condition += " OR u.name LIKE ? ESCAPE '~' OR d.title LIKE ? ESCAPE '~'"
+			args = append(args, pattern, pattern)
+		}
+		base = base.Where("("+condition+")", args...)
+	}
+
+	var dates [2]*time.Time
+	for i, key := range []string{"start_date", "end_date"} {
+		if raw, present := c.GetQuery(key); present {
+			day, err := time.ParseInLocation(time.DateOnly, raw, wibZone)
+			if err != nil || day.UTC().Year() < 1 || day.Format(time.DateOnly) != raw {
+				return nil, key + " harus berformat YYYY-MM-DD"
+			}
+			dates[i] = &day
+		}
+	}
+	from, to := dates[0], dates[1]
+	if from != nil && to != nil && to.Before(*from) {
+		return nil, "end_date tidak boleh lebih awal dari start_date"
+	}
+	if from != nil {
+		base = base.Where("l.accessed_at >= ?", from.UTC())
+	}
+	if to != nil {
+		base = base.Where("l.accessed_at < ?", to.AddDate(0, 0, 1).UTC())
+	}
+	return base, ""
 }

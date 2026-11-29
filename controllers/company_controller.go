@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"log"
 	"math"
@@ -227,7 +228,7 @@ func bindCompany(c *gin.Context, updating bool) (models.Company, bool) {
 	if !bindCompanyJSON(c, &input) {
 		return models.Company{}, false
 	}
-	company := models.Company{Name: strings.TrimSpace(input.Name), Code: strings.TrimSpace(input.Code), Address: strings.TrimSpace(input.Address)}
+	company := models.Company{Name: html.EscapeString(strings.TrimSpace(input.Name)), Code: strings.TrimSpace(input.Code), Address: html.EscapeString(strings.TrimSpace(input.Address))}
 	switch {
 	case company.Name == "" || utf16Length(company.Name) > 150:
 		companyError(c, http.StatusBadRequest, "Nama perusahaan wajib diisi, maksimal 150 karakter.")

@@ -5,6 +5,7 @@ import (
 	"be-prims/models"
 	"be-prims/request"
 	"errors"
+	"html"
 	"net/http"
 	"strconv"
 	"time"
@@ -130,8 +131,8 @@ func CreateUser(db *gorm.DB) gin.HandlerFunc {
 
 		user := models.User{
 			BadgeNumber:  input.BadgeNumber,
-			Name:         input.Name,
-			Jabatan:      input.Jabatan,
+			Name:         html.EscapeString(input.Name),
+			Jabatan:      html.EscapeString(input.Jabatan),
 			Password:     string(hash),
 			Role:         input.Role,
 			Status:       models.StatusActive,
@@ -245,9 +246,11 @@ func ListDepartments(db *gorm.DB) gin.HandlerFunc {
 		claims := middleware.Claims(c)
 
 		var depts []models.Department
-		db.Where("company_id = ?", claims.CompanyID).
-			Order("name ASC").
-			Find(&depts)
+		if err := db.WithContext(c.Request.Context()).Where("company_id = ?", claims.CompanyID).
+			Order("name ASC").Find(&depts).Error; err != nil {
+			internalError(c)
+			return
+		}
 
 		type deptItem struct {
 			ID          uint   `json:"id"`

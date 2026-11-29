@@ -26,6 +26,7 @@ const (
 // baru terlihat setelah sesi berikutnya (maks. ViewTokenTTL).
 type ViewTokenClaims struct {
 	DocumentUUID       string `json:"doc_uuid"`
+	SessionID          string `json:"sid,omitempty"`
 	UserID             uint   `json:"user_id"`
 	CompanyID          uint   `json:"id_company"`
 	CompanyAuthVersion int64  `json:"company_auth_version,omitempty"`
@@ -56,20 +57,27 @@ func GenerateViewToken(claims ViewTokenClaims) (string, int64, error) {
 	}
 
 	now := time.Now()
+	expiry := now.Add(ViewTokenTTL)
+	if claims.ExpiresAt != nil && claims.ExpiresAt.Time.Before(expiry) {
+		expiry = claims.ExpiresAt.Time
+	}
+	if !expiry.After(now) {
+		return "", 0, errors.New("sesi induk telah kedaluwarsa")
+	}
 	claims.Purpose = viewTokenPurpose
 	claims.RegisteredClaims = jwt.RegisteredClaims{
 		Issuer:    viewTokenIssuer,
 		Audience:  jwt.ClaimStrings{viewTokenAudience},
 		IssuedAt:  jwt.NewNumericDate(now),
 		NotBefore: jwt.NewNumericDate(now),
-		ExpiresAt: jwt.NewNumericDate(now.Add(ViewTokenTTL)),
+		ExpiresAt: jwt.NewNumericDate(expiry),
 	}
 
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(secret)
 	if err != nil {
 		return "", 0, err
 	}
-	return token, int64(ViewTokenTTL / time.Second), nil
+	return token, int64((expiry.Sub(now) + time.Second - 1) / time.Second), nil
 }
 
 func ParseViewToken(tokenString string) (*ViewTokenClaims, error) {
@@ -88,6 +96,7 @@ func ParseViewToken(tokenString string) (*ViewTokenClaims, error) {
 		// audience "document-view" sehingga tidak lolos di sini, dan sebaliknya
 		// (lihat ParseToken).
 		jwt.WithAudience(viewTokenAudience),
+		jwt.WithExpirationRequired(),
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
 	)
 	if err != nil {

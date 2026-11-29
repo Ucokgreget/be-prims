@@ -76,7 +76,8 @@ Ganti `JWT_SECRET` dengan nilai acak. Isi `MINIO_ENDPOINT` dalam format `host:po
 | Variabel opsional | Kegunaan |
 | --- | --- |
 | `VIEW_TOKEN_SECRET` | Secret untuk token sesi viewer. Jika kosong, memakai `JWT_SECRET`; pisahkan keduanya di lingkungan non-lokal. |
-| `TRUSTED_PROXIES` | CIDR reverse proxy tepercaya, dipisahkan koma. Jika kosong, log akses memakai IP koneksi langsung. |
+| `TRUSTED_PROXIES` | IP/CIDR reverse proxy tepercaya, dipisahkan koma. Jika kosong, rate limit dan audit memakai IP koneksi langsung. Isi hanya dengan alamat proxy yang memverifikasi header IP. |
+| `CORS_ALLOWED_ORIGIN` | Satu origin frontend PRIMS resmi, misalnya `https://portal.example.com` (tanpa path). Kosong berarti akses lintas origin tidak diizinkan. |
 
 > [!IMPORTANT]
 > Jangan commit `.env`. Kredensial contoh dan akun seed hanya untuk pengembangan lokal; jangan mengekspos server demo ke jaringan publik.
@@ -112,6 +113,16 @@ curl -fsS "$API/auth/login" \
   -d '{"badge_number":"1001","password":"password123","company_id":1}'
 ```
 
+Superadmin memakai endpoint yang sama dan tidak perlu mengirim `company_id`:
+
+```bash
+curl -fsS "$API/auth/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"badge_number":"1000","password":"password123"}'
+```
+
+Frontend mengarahkan pengguna ke `data.redirect_to`: `/superadmin/dashboard`, `/dashboard`, atau `/portal`. JWT Superadmin memakai `id_company: 0`; ini memberi akses ke rute global berdasarkan role, bukan akses otomatis ke endpoint yang wajib memiliki cakupan tenant. Untuk Admin Anper dan Karyawan, tetap pilih perusahaan. Jika nomor badge dipakai di beberapa tenant dan perusahaan belum dapat ditentukan, API tidak memilih akun secara otomatis.
+
 Salin `data.token` dari respons, lalu gunakan untuk memeriksa profil:
 
 ```bash
@@ -145,7 +156,7 @@ Semua akun seed memakai password `password123`.
 
 | Nomor badge | Role | Kode perusahaan |
 | --- | --- | --- |
-| `1000` | `SUPERADMIN` | `SMR` |
+| `1000` | `SUPERADMIN` | Tidak perlu dipilih |
 | `1001` | `ADMIN_ANPER` | `SMR` |
 | `1002`, `1003` | `KARYAWAN` | `SMR` |
 | `2001` | `KARYAWAN` | `PAL` |
@@ -156,26 +167,64 @@ Semua rute berikut memakai prefix `/api/v1`. Rute terproteksi menerima header `A
 
 | Rute | Kegunaan |
 | --- | --- |
-| `GET /company`, `POST /auth/login` | Daftar perusahaan dan login; tanpa token |
+| `GET /company`, `POST /auth/login` | Daftar perusahaan dan login terpadu semua role; tanpa token |
 | `GET /auth/me` | Profil akun yang sedang login |
+| `POST /auth/logout` | Cabut sesi Bearer saat ini dan token viewer yang diturunkan darinya |
 | `GET /superadmin/companies` | `SUPERADMIN`: daftar semua perusahaan dan statistik; filter `search`, `status`, `page`, `limit` |
 | `POST /superadmin/companies` | `SUPERADMIN`: daftarkan perusahaan dan siapkan folder MinIO |
 | `PUT /superadmin/companies/:id` | `SUPERADMIN`: ubah nama, kode, alamat, dan kuota |
 | `PATCH /superadmin/companies/:id/status` | `SUPERADMIN`: ubah status dengan `{"status":"active"}` atau `{"status":"inactive"}` |
 | `PATCH /superadmin/anper-admins/:id/reset-password` | `SUPERADMIN`: reset password akun `ADMIN_ANPER`. Kirim `{"new_password":"<password baru>"}` (maks. 72 byte). Reset dicatat di `audit_logs`. |
 | `PATCH /superadmin/anper-admins/:id/status` | `SUPERADMIN`: ubah status akun `ADMIN_ANPER` dengan `{"status":"active"}` atau `{"status":"inactive"}`. Akun nonaktif tidak bisa login; token yang sudah terbit tidak dicabut oleh endpoint ini. |
-| `GET /portal/categories`, `GET /portal/documents` | Kategori dan daftar dokumen yang dapat diakses |
+| `GET /documents` | Katalog umum: dokumen publik dari perusahaan pada token, dengan pencarian dan kombinasi filter |
+| `GET /portal/categories`, `GET /portal/departments` | Kategori aktif dan unit kerja perusahaan untuk pilihan filter |
+| `GET /portal/documents` | Daftar dokumen portal dengan kontrak lama |
 | `GET /portal/documents/shared-with-me` | Dokumen yang dibagikan ke akun |
 | `GET /portal/documents/:uuid` | Detail dokumen |
 | `POST /portal/documents/:uuid/view-session` | Buat token sementara untuk membaca PDF |
 | `GET /portal/documents/:uuid/stream` | Stream PDF dengan Bearer JWT atau `?view_token=…` |
 | `GET /portal/documents/:uuid/download` | Unduh PDF berstempel identitas dengan nama file dari judul dokumen. `allow_download` harus aktif; untuk dokumen rahasia, termasuk bagi `ADMIN_ANPER`, pengguna harus terdaftar sebagai penerima share. |
-| `POST /document` | `ADMIN_ANPER`: unggah satu PDF lewat `multipart/form-data`, field `attachment`, maksimum 25 MiB |
-| `GET /documents`, `GET /admin/audit-logs` | `ADMIN_ANPER`: daftar dokumen dan log akses perusahaan |
+| `POST /documents/upload`, `POST /document` | `ADMIN_ANPER`: unggah satu PDF lewat `multipart/form-data`, field `attachment`, maksimum 25 MiB. Keduanya berbagi kuota. |
+| `GET /admin/documents`, `GET /admin/audit-logs` | `ADMIN_ANPER`: daftar dokumen (publik dan rahasia) dan log akses perusahaan |
+| `GET /audit-logs/export` | `ADMIN_ANPER` atau `SUPERADMIN` dengan perusahaan pada token: ekspor log `VIEW`/`DOWNLOAD` ke XLSX atau CSV |
 
 POST dan PUT perusahaan menerima `name`, `code`, `storage_quota_gb`, dan `address`. Kode unik tanpa membedakan huruf besar-kecil. Kuota default perusahaan baru adalah 50; satu unit GB di API = 1.073.741.824 byte. Pemakaian dihitung dari ukuran lampiran dokumen yang tercatat, bukan seluruh isi bucket. Upload yang melampaui kuota ditolak dengan `409` (`storage_quota_exceeded`); menurunkan kuota tidak menghapus dokumen.
 
 Perusahaan nonaktif tetap terlihat di dropdown login supaya pengguna dapat menerima pesan yang sesuai. Token API dan viewer lama milik karyawan atau Admin Anper ditolak, termasuk setelah perusahaan diaktifkan kembali. Superadmin tetap dapat mengelola perusahaan. Perubahan kode atau status tidak memindahkan atau menghapus dokumen lama.
+
+### Katalog dokumen (Sprint 6)
+
+```bash
+curl -fsS -G "$API/documents" -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode 'search=granulasi' \
+  --data-urlencode 'hierarchy_level=LEVEL_2' \
+  --data-urlencode 'id_department=3' \
+  --data-urlencode 'start_date=2026-10-01' \
+  --data-urlencode 'end_date=2026-10-31'
+```
+
+Semua filter opsional dan digabung dengan AND. `search` mencocokkan potongan judul atau nomor surat tanpa membedakan kapital. Nilai `hierarchy_level` adalah `LEVEL_1`–`LEVEL_5` atau `SK_DIREKSI`. `id_department` dan `id_category` adalah bilangan bulat positif; `allow_download` menerima `true` atau `false`. Rentang `start_date` / `end_date` (`YYYY-MM-DD`) inklusif di kedua ujung, berdasarkan tanggal terbit yang tersimpan. Default `page=1` dan `limit=10` (maks. 100). Nilai filter tidak valid menghasilkan `400`.
+
+Respons memuat `success`, `data`, dan `pagination` dengan `page`, `limit`, `total_records`, serta `total_pages`. Dokumen yang terkait beberapa unit kerja hanya tampil sekali: `department_name` berisi nama unit yang difilter atau, tanpa filter, unit dengan ID terkecil (`null` jika tidak ada). Untuk reset, kirim ulang tanpa filter dan mulai dari halaman 1.
+
+**Migrasi klien admin:** pindahkan pemanggilan daftar admin dari `GET /documents` ke `GET /admin/documents`; struktur respons admin tidak berubah. `GET /portal/documents` juga tetap memakai kontrak lama.
+
+### Ekspor audit dokumen (Sprint 6)
+
+```bash
+curl -fsS -OJ -G "$API/audit-logs/export" -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode 'format=xlsx' --data-urlencode 'action=DOWNLOAD' \
+  --data-urlencode 'start_date=2026-11-01' --data-urlencode 'end_date=2026-11-15'
+```
+
+`format` opsional (default `xlsx`, alternatif `csv`). `start_date` dan `end_date` memakai `YYYY-MM-DD` dan inklusif menurut WIB. `action` hanya menerima `VIEW` atau `DOWNLOAD`; `search` mencocokkan nama, nomor badge, atau judul dokumen. Perusahaan selalu diambil dari JWT, termasuk untuk `SUPERADMIN`. Ekspor tidak dipaginasi; jika melampaui batas ukuran, server mengembalikan `422`, bukan berkas yang terpotong. Log yang perusahaan pengakses atau dokumennya tidak dapat diverifikasi tidak disertakan.
+
+### Pengamanan API (Sprint 6)
+
+- Dalam jendela bergulir satu menit: login **5/IP**, unduh PDF **15/pengguna**, unggah PDF **10/pengguna**, dan API lain **60/pengguna atau IP**. Respons yang dibatasi adalah `429` dengan `Retry-After: 60`. Kuota lokal berlaku per proses; gunakan limiter bersama di gateway bila menjalankan beberapa replika.
+- Setelah `POST /auth/logout` berhasil, hapus token dari klien. Backend menyimpan ID token (bukan token utuh) di tabel `revoked_tokens` hingga waktu `exp`; sesi yang dicabut ditolak dengan `401`, juga untuk Bearer pada stream dan token viewer turunannya. Baris yang kedaluwarsa dibersihkan saat logout. Token viewer yang dibuat sebelum rilis ini perlu diterbitkan ulang.
+- Teks tampilan yang baru disimpan, seperti judul/deskripsi dan nama, di-escape sebagai teks HTML. Frontend tetap harus merendernya sebagai teks, bukan memasukkannya ke `innerHTML` atau memakai teks bebas sebagai URL. Bila perlu mendekode entitas untuk tampilan, decode sekali lalu gunakan sink teks seperti `textContent`.
+- Untuk viewer di iframe, layani frontend dan URL stream dari origin yang sama (misalnya lewat reverse proxy). CORS tidak menonaktifkan `X-Frame-Options: SAMEORIGIN`.
 
 Lihat [`routes/route.go`](routes/route.go) untuk semua rute dan aturan aksesnya. PDF disajikan lewat endpoint portal, bukan URL statis `/uploads`.
 
@@ -186,7 +235,7 @@ go test ./...
 go build -o be-prims .
 ```
 
-Untuk tes integrasi perusahaan, isi `PRIMS_TEST_SQLSERVER_URL` dengan koneksi ke **database uji kosong**, atur `MINIO_*` ke bucket uji, lalu jalankan `go test ./routes -run TestCompanyLifecycleIntegration -count=1`. Tes membuat tabel dan menyimpan PDF uji.
+Untuk tes integrasi, isi `PRIMS_TEST_SQLSERVER_URL` dengan koneksi ke **database uji kosong**. Jalankan `go test ./routes -run 'TestDocumentCatalogSQLServer|TestSecuritySQLServer|TestAuditExportSQLServer|TestUnifiedLoginSQLServer' -count=1` untuk katalog, pengamanan API, ekspor audit, dan login terpadu (tidak perlu MinIO). Untuk tes siklus hidup perusahaan, atur juga `MINIO_*` ke bucket uji, lalu jalankan `go test ./routes -run TestCompanyLifecycleIntegration -count=1`. Tes tersebut membuat tabel dan menyimpan PDF uji.
 
 | Perintah | Fungsi |
 | --- | --- |

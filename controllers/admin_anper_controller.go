@@ -6,6 +6,7 @@ import (
 	"be-prims/request"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"strconv"
 	"time"
@@ -134,12 +135,13 @@ func CreateAdminAnper(db *gorm.DB) gin.HandlerFunc {
 				"status":  "error",
 				"message": "Gagal memproses password",
 			})
+			return
 		}
 
 		admin := models.User{
 			BadgeNumber: input.BadgeNumber,
-			Name:        input.Name,
-			Jabatan:     input.Jabatan,
+			Name:        html.EscapeString(input.Name),
+			Jabatan:     html.EscapeString(input.Jabatan),
 			Password:    string(hash),
 			Role:        "ADMIN_ANPER",
 			Status:      models.StatusActive,

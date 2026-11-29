@@ -1,11 +1,14 @@
 package middleware
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 )
 
 const TokenTTL = 8 * time.Hour
@@ -41,10 +44,12 @@ func GenerateToken(claims AuthClaims) (string, int64, error) {
 		return "", 0, err
 	}
 
+	now := time.Now()
 	claims.RegisteredClaims = jwt.RegisteredClaims{
+		ID:        uuid.NewString(),
 		Audience:  jwt.ClaimStrings{apiAudience},
-		IssuedAt:  jwt.NewNumericDate(time.Now()),
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(TokenTTL)),
+		IssuedAt:  jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(now.Add(TokenTTL)),
 	}
 
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(secret)
@@ -68,6 +73,7 @@ func ParseToken(tokenString string) (*AuthClaims, error) {
 		return secret, nil
 	},
 		jwt.WithAudience(apiAudience),
+		jwt.WithExpirationRequired(),
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
 	)
 	if err != nil {
@@ -77,6 +83,11 @@ func ParseToken(tokenString string) (*AuthClaims, error) {
 	claims, ok := token.Claims.(*AuthClaims)
 	if !ok {
 		return nil, errors.New("claims tidak valid")
+	}
+	if claims.ID == "" {
+		// Legacy tokens have no jti. Hash the verified signature bytes, not their encoding.
+		digest := sha256.Sum256(token.Signature)
+		claims.ID = hex.EncodeToString(digest[:])
 	}
 	return claims, nil
 }

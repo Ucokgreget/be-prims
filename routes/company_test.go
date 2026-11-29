@@ -28,7 +28,7 @@ func TestCompanyRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv("JWT_SECRET", "company-test-secret")
 	router := gin.New()
-	SetupRouter(router, nil, nil)
+	SetupRouter(router, dryRunSecurityDB(t), nil)
 	for _, operation := range []struct{ method, path string }{
 		{"GET", companiesURL}, {"POST", companiesURL}, {"PUT", companiesURL + "/1"}, {"PATCH", companiesURL + "/1/status"},
 	} {

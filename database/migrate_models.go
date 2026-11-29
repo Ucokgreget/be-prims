@@ -15,7 +15,7 @@ func MigrateModels() []any {
 		&models.Department{}, &models.Category{}, &models.Tag{},
 		&models.User{},
 		&models.Document{}, &models.Attachment{}, &models.DocumentDepartment{}, &models.DocumentTag{},
-		&models.DocumentShared{}, &models.DocumentAccessLog{}, &models.AuditLog{},
+		&models.DocumentShared{}, &models.DocumentAccessLog{}, &models.AuditLog{}, &models.RevokedToken{},
 	}
 }
 

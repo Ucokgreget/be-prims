@@ -16,28 +16,25 @@ const InactiveCompanyMessage = "Anak Perusahaan Anda saat ini berstatus nonaktif
 
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		header := c.GetHeader("Authorization")
-		unauthorized := func() {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"status":  "error",
-				"message": "Unauthorized",
-			})
-		}
-
-		if !strings.HasPrefix(header, "Bearer ") {
-			unauthorized()
+		if _, ok := requestBearerClaims(c); !ok {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"status": "error", "message": "Unauthorized"})
 			return
 		}
-
-		claims, err := ParseToken(strings.TrimPrefix(header, "Bearer "))
-		if err != nil {
-			unauthorized()
-			return
-		}
-
-		c.Set(ClaimsKey, claims)
 		c.Next()
 	}
+}
+
+func requestBearerClaims(c *gin.Context) (*AuthClaims, bool) {
+	if value, cached := c.Get(ClaimsKey); cached {
+		claims, ok := value.(*AuthClaims)
+		return claims, ok && claims != nil
+	}
+	var claims *AuthClaims
+	if raw, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer "); ok {
+		claims, _ = ParseToken(raw)
+	}
+	c.Set(ClaimsKey, claims)
+	return claims, claims != nil
 }
 
 func RequireActiveCompany(db *gorm.DB) gin.HandlerFunc {

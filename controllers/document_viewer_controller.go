@@ -54,6 +54,7 @@ type viewSessionData struct {
 // viewerIdentity: identitas peminta yang dipakai untuk otorisasi +
 // pembentukan watermark, terlepas dari sumbernya (JWT API atau view token).
 type viewerIdentity struct {
+	SessionID          string
 	UserID             uint
 	Role               string
 	CompanyID          uint
@@ -103,8 +104,9 @@ func CreateDocumentViewSession(db *gorm.DB) gin.HandlerFunc {
 		now := time.Now()
 		clientIP := c.ClientIP()
 
-		token, expiresIn, err := middleware.GenerateViewToken(middleware.ViewTokenClaims{
+		viewClaims := middleware.ViewTokenClaims{
 			DocumentUUID:       document.UUID,
+			SessionID:          claims.ID,
 			UserID:             claims.UserID,
 			CompanyID:          claims.CompanyID,
 			CompanyAuthVersion: claims.CompanyAuthVersion,
@@ -113,7 +115,9 @@ func CreateDocumentViewSession(db *gorm.DB) gin.HandlerFunc {
 			UserName:           claims.Name,
 			CompanyName:        company.Name,
 			ClientIP:           clientIP,
-		})
+		}
+		viewClaims.ExpiresAt = claims.ExpiresAt
+		token, expiresIn, err := middleware.GenerateViewToken(viewClaims)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 				"status":  "error",
@@ -155,7 +159,8 @@ func CreateDocumentViewSession(db *gorm.DB) gin.HandlerFunc {
 func StreamDocumentPdf(db *gorm.DB, recorder *audit.Recorder) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		identity, ok := viewerIdentityFromRequest(c)
-		if !ok || !middleware.CheckCompanyAccess(c, db, identity.Role, identity.CompanyID, identity.CompanyAuthVersion) {
+		if !ok || !middleware.CheckSession(c, db, identity.SessionID) ||
+			!middleware.CheckCompanyAccess(c, db, identity.Role, identity.CompanyID, identity.CompanyAuthVersion) {
 			return
 		}
 
@@ -246,6 +251,7 @@ func viewerIdentityFromRequest(c *gin.Context) (viewerIdentity, bool) {
 			return viewerIdentity{}, false
 		}
 		return viewerIdentity{
+			SessionID:          claims.SessionID,
 			UserID:             claims.UserID,
 			Role:               claims.Role,
 			CompanyID:          claims.CompanyID,
@@ -264,6 +270,7 @@ func viewerIdentityFromRequest(c *gin.Context) (viewerIdentity, bool) {
 			return viewerIdentity{}, false
 		}
 		return viewerIdentity{
+			SessionID:          claims.ID,
 			UserID:             claims.UserID,
 			Role:               claims.Role,
 			CompanyID:          claims.CompanyID,

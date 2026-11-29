@@ -39,6 +39,9 @@ func TestGlobalAuditLogs(t *testing.T) {
 	}
 	var queries []query
 	if err := db.Callback().Query().After("gorm:query").Register("test:global_audit", func(tx *gorm.DB) {
+		if tx.Statement.Table == "revoked_tokens" {
+			return
+		}
 		sql := strings.ToLower(strings.Join(strings.Fields(tx.Statement.SQL.String()), " "))
 		queries = append(queries, query{sql, append([]any(nil), tx.Statement.Vars...)})
 		if total, ok := tx.Statement.Dest.(*int64); ok {
@@ -158,6 +161,7 @@ func TestGlobalAuditLogsSQLServer(t *testing.T) {
 		}
 	}
 
+	mustCompanyOK(t, tx.AutoMigrate(&models.RevokedToken{}))
 	router := gin.New()
 	SetupRouter(router, tx, nil)
 	token, _, err := middleware.GenerateToken(middleware.AuthClaims{Role: models.RoleSuperAdmin})
