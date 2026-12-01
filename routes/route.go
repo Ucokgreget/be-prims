@@ -104,6 +104,7 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 	admin.GET("/document", controllers.GetAllDocumentByCompany(db))
 	admin.GET("/document/:id", controllers.GetDocumentByIdByCompany(db))
 	admin.PATCH("/document/:id", controllers.UpdateDocument(db))
+	admin.DELETE("/document/:id", controllers.DeleteDocument(db))
 
 	admin.GET("/admin/documents", controllers.GetAllDocuments(db))
 	api.GET("/documents", bearer, activeSession, activeCompany, controllers.GetDocumentCatalog(db))
@@ -128,6 +129,7 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 	portal := api.Group("/portal", bearer, activeSession, activeCompany)
 	portal.GET("/categories", controllers.GetPortalCategories(db))
 	portal.GET("/departments", controllers.ListDepartments(db))
+	portal.GET("/tags", controllers.GetTags(db))
 	portal.GET("/documents", controllers.GetPortalDocuments(db))
 	// Didaftarkan berdampingan dengan ":uuid": Gin memprioritaskan segmen statis,
 	// jadi "shared-with-me" tidak pernah jatuh ke handler detail.

@@ -65,6 +65,7 @@ type updateDocumentJSONInput struct {
 	IsPrivate       *bool   `json:"is_private"`
 	AllowDownload   *bool   `json:"allow_download"`
 	DepartmentID    *[]uint `json:"department_id"`
+	TagID           *[]uint `json:"tag_id"`
 	SharedTo        *[]uint `json:"shared_to"`
 }
 
@@ -174,6 +175,10 @@ func UpdateDocument(db *gorm.DB) gin.HandlerFunc {
 					ids := parseUintSlice(v)
 					input.DepartmentID = &ids
 				}
+				if v, ok := vals["tag_id"]; ok {
+					ids := parseUintSlice(v)
+					input.TagID = &ids
+				}
 				if v, ok := vals["shared_to"]; ok {
 					ids := parseUintSlice(v)
 					input.SharedTo = &ids
@@ -257,6 +262,30 @@ func UpdateDocument(db *gorm.DB) gin.HandlerFunc {
 			}
 		}
 
+		var cleanedTags []uint
+		if input.TagID != nil {
+			cleanedTags = dedupePositiveUints(*input.TagID)
+			if len(cleanedTags) > 0 {
+				var count int64
+				if err := db.WithContext(c.Request.Context()).Model(&models.Tag{}).
+					Where("id IN ?", cleanedTags).
+					Count(&count).Error; err != nil {
+					c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+						"status":  "error",
+						"message": "Gagal memverifikasi tag dokumen.",
+					})
+					return
+				}
+				if count != int64(len(cleanedTags)) {
+					c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+						"status":  "error",
+						"message": "Sebagian tag yang dipilih tidak valid.",
+					})
+					return
+				}
+			}
+		}
+
 		updates := map[string]any{}
 		if input.Title != nil && strings.TrimSpace(*input.Title) != "" {
 			updates["title"] = strings.TrimSpace(*input.Title)
@@ -329,6 +358,21 @@ func UpdateDocument(db *gorm.DB) gin.HandlerFunc {
 						rows[i] = models.DocumentDepartment{DocumentID: doc.Id, DepartmentID: did}
 					}
 					if err := tx.Create(&rows).Error; err != nil {
+						return err
+					}
+				}
+			}
+
+			if input.TagID != nil {
+				if err := tx.Where("document_id = ?", doc.Id).Delete(&models.DocumentTag{}).Error; err != nil {
+					return err
+				}
+				if len(cleanedTags) > 0 {
+					tagRows := make([]models.DocumentTag, len(cleanedTags))
+					for i, tid := range cleanedTags {
+						tagRows[i] = models.DocumentTag{DocumentID: doc.Id, TagID: tid}
+					}
+					if err := tx.Create(&tagRows).Error; err != nil {
 						return err
 					}
 				}

@@ -39,7 +39,7 @@ func GetDashboardStatistic(db *gorm.DB) gin.HandlerFunc {
 			fail("Gagal menghitung total dokumen")
 			return
 		}
-		if err := q.Model(&models.User{}).Count(&totalUsers).Error; err != nil {
+		if err := q.Model(&models.User{}).Where("status = ?", models.StatusActive).Count(&totalUsers).Error; err != nil {
 			fail("Gagal menghitung total pengguna")
 			return
 		}
@@ -92,6 +92,7 @@ type globalAuditLogItem struct {
 	CompanyCode    string    `json:"company_code"`
 	UserName       *string   `json:"user_name"`
 	BadgeNumber    string    `json:"badge_number"`
+	DepartmentName *string   `json:"department_name,omitempty"`
 	DocumentTitle  *string   `json:"document_title"`
 	DocumentNumber *string   `json:"document_number"`
 }
@@ -116,7 +117,8 @@ func GetAuditLogs(db *gorm.DB) gin.HandlerFunc {
 		base := db.WithContext(c.Request.Context()).Table("document_access_logs AS al").
 			Joins("JOIN users AS u ON u.id = al.user_id").
 			Joins("JOIN companies AS c ON c.id = u.company_id").
-			Joins("LEFT JOIN documents AS d ON d.id = al.document_id")
+			Joins("LEFT JOIN documents AS d ON d.id = al.document_id").
+			Joins("LEFT JOIN departments AS dept ON dept.id = u.department_id AND dept.company_id = u.company_id")
 		if raw := c.Query("company_id"); raw != "" {
 			id, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil || id < 1 {
@@ -172,7 +174,7 @@ func GetAuditLogs(db *gorm.DB) gin.HandlerFunc {
 		logs := []globalAuditLogItem{}
 		if err := base.Select(`al.id, al.accessed_at AS created_at, al.action AS action_type, al.ip_address,
 			c.name AS company_name, c.code AS company_code, u.name AS user_name, u.badge_number,
-			d.title AS document_title, d.document_number`).
+			dept.name AS department_name, d.title AS document_title, d.document_number`).
 			Order("al.accessed_at DESC, al.id DESC").Offset((page - 1) * limit).Limit(limit).Find(&logs).Error; err != nil {
 			internalError(c)
 			return

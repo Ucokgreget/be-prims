@@ -107,6 +107,13 @@ func CreateUser(db *gorm.DB) gin.HandlerFunc {
 			})
 			return
 		}
+		if msg := validatePasswordComplexity(input.Password); msg != "" {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": msg,
+			})
+			return
+		}
 
 		// Validasi department exists dalam company ini
 		var dept models.Department

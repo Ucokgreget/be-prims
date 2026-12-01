@@ -39,6 +39,12 @@ func TestGetDashboardStatisticStorage(t *testing.T) {
 				}
 				*dest = 1
 				tx.RowsAffected = 1
+			case strings.Contains(sql, "from users where status"):
+				if len(tx.Statement.Vars) != 1 || tx.Statement.Vars[0] != "active" {
+					t.Fatalf("unexpected user count filter: %v", tx.Statement.Vars)
+				}
+				*dest = 9
+				tx.RowsAffected = 1
 			case strings.Contains(sql, "sum(cast(file_size as bigint))"):
 				*dest = 3_000_000_000
 			case strings.Contains(sql, "sum(cast(storage_quota_gb as bigint))"):
@@ -61,6 +67,7 @@ func TestGetDashboardStatisticStorage(t *testing.T) {
 	var body struct {
 		Data struct {
 			TotalCompanies int64 `json:"total_companies"`
+			TotalUsers     int64 `json:"total_users"`
 			StorageUsage   struct {
 				UsedBytes    int64 `json:"used_bytes"`
 				TotalQuotaGB int64 `json:"total_quota_gb"`
@@ -72,7 +79,7 @@ func TestGetDashboardStatisticStorage(t *testing.T) {
 		t.Fatalf("status = %d, body = %s, decode error = %v", rec.Code, rec.Body, err)
 	}
 	data := body.Data
-	if data.TotalCompanies != 1 || data.StorageUsage.UsedBytes != 3_000_000_000 || data.StorageUsage.TotalQuotaGB != 75 ||
+	if data.TotalCompanies != 1 || data.TotalUsers != 9 || data.StorageUsage.UsedBytes != 3_000_000_000 || data.StorageUsage.TotalQuotaGB != 75 ||
 		len(data.CompaniesStorage) != 2 || data.CompaniesStorage[0].UsedBytes != 3_000_000_000 || data.CompaniesStorage[1].UsedBytes != 0 {
 		t.Fatalf("unexpected dashboard response: %s", rec.Body)
 	}

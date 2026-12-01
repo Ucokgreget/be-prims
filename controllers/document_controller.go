@@ -9,6 +9,8 @@ import (
 	"html"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -246,6 +248,111 @@ func CreateDocument(db *gorm.DB) gin.HandlerFunc {
 			"status":  "success",
 			"message": "Data dokumen berhasil dibuat",
 			"data":    document,
+		})
+	}
+}
+
+func DeleteDocument(db *gorm.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims := middleware.Claims(c)
+		if claims == nil || claims.CompanyID == 0 {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"status":  "error",
+				"message": "Perusahaan tidak valid.",
+			})
+			return
+		}
+
+		docID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+		if err != nil || docID == 0 {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": "ID dokumen tidak valid.",
+			})
+			return
+		}
+
+		ctx := c.Request.Context()
+		var doc models.Document
+		if err := db.WithContext(ctx).
+			Where("id = ? AND company_id = ?", uint(docID), claims.CompanyID).
+			First(&doc).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
+					"status":  "error",
+					"message": "Dokumen tidak ditemukan.",
+				})
+				return
+			}
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"status":  "error",
+				"message": "Gagal memuat dokumen.",
+			})
+			return
+		}
+
+		var attachments []models.Attachment
+		if err := db.WithContext(ctx).Where("document_id = ?", doc.Id).Find(&attachments).Error; err != nil {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"status":  "error",
+				"message": "Gagal memuat lampiran dokumen.",
+			})
+			return
+		}
+
+		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("document_id = ?", doc.Id).Delete(&models.DocumentShared{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("document_id = ?", doc.Id).Delete(&models.DocumentTag{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("document_id = ?", doc.Id).Delete(&models.DocumentDepartment{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("document_id = ?", doc.Id).Delete(&models.Attachment{}).Error; err != nil {
+				return err
+			}
+			res := tx.Where("id = ? AND company_id = ?", doc.Id, claims.CompanyID).Delete(&models.Document{})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return gorm.ErrRecordNotFound
+			}
+			return nil
+		})
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
+					"status":  "error",
+					"message": "Dokumen tidak ditemukan.",
+				})
+				return
+			}
+			log.Printf("document: gagal menghapus id=%d company=%d: %v", doc.Id, claims.CompanyID, err)
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"status":  "error",
+				"message": "Gagal menghapus dokumen.",
+			})
+			return
+		}
+
+		objectKeys := make([]string, 0, len(attachments))
+		for _, att := range attachments {
+			if key := strings.TrimSpace(storage.ObjectKeyFromFileUrl(att.FilePath)); key != "" {
+				objectKeys = append(objectKeys, key)
+			}
+		}
+		if len(objectKeys) > 0 {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			storage.Delete(cleanupCtx, objectKeys)
+			cancel()
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"status":  "success",
+			"message": "Dokumen berhasil dihapus.",
 		})
 	}
 }

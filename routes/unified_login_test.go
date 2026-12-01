@@ -68,8 +68,7 @@ func TestUnifiedLoginSQLServer(t *testing.T) {
 	router := gin.New()
 	mustCompanyOK(t, SetupRouter(router, tx, nil))
 	const missing = "Silakan pilih anak perusahaan tempat Anda terdaftar."
-	const wrong = "Nomor Badge Anda tidak terdaftar di anak perusahaan yang dipilih."
-	const invalid = "Nomor Badge atau password salah."
+	const invalid = "Nomor Badge, password, atau anak perusahaan yang Anda pilih tidak sesuai."
 	companyParam := func(id uint) string { return fmt.Sprintf(`,"company_id":%d`, id) }
 	for i, tt := range []struct {
 		name, badge, pass, companyParam string
@@ -80,24 +79,26 @@ func TestUnifiedLoginSQLServer(t *testing.T) {
 		{"superadmin without company", "holding", "holding-pass", "", 200, "", models.RoleSuperAdmin, "/superadmin/dashboard", globalID, 0},
 		{"superadmin ignores selected company", "holding", "holding-pass", companyParam(b.Id), 200, "", models.RoleSuperAdmin, "/superadmin/dashboard", globalID, 0},
 		{"superadmin null company", "holding", "holding-pass", `,"company_id":null`, 200, "", models.RoleSuperAdmin, "/superadmin/dashboard", globalID, 0},
+		{"superadmin wrong password without company stays stealth", "holding", "wrong-pass", "", 400, missing, "", "", 0, 0},
 		{"employee", "emp", "employee-pass", companyParam(a.Id), 200, "", models.RoleKaryawan, "/portal", employeeID, a.Id},
 		{"tenant admin", "admin", "admin-pass", companyParam(a.Id), 200, "", models.RoleAdminAnper, "/dashboard", adminID, a.Id},
 		{"employee without company", "emp", "employee-pass", "", 400, missing, "", "", 0, 0},
 		{"tenant admin zero company", "admin", "admin-pass", `,"company_id":0`, 400, missing, "", "", 0, 0},
-		{"wrong company", "emp", "employee-pass", companyParam(b.Id), 401, wrong, "", "", 0, 0},
+		{"wrong company uses unified error", "emp", "employee-pass", companyParam(b.Id), 401, invalid, "", "", 0, 0},
 		{"known badge incorrect password", "emp", "wrong-pass", companyParam(b.Id), 401, invalid, "", "", 0, 0},
-		{"unknown badge", "unknown", "wrong-pass", "", 401, invalid, "", "", 0, 0},
+		{"unknown badge without company requires selection", "unknown", "wrong-pass", "", 400, missing, "", "", 0, 0},
+		{"unknown badge with company", "unknown", "wrong-pass", companyParam(a.Id), 401, invalid, "", "", 0, 0},
 		{"duplicate resolves A", "duplicate", "tenant-a-pass", companyParam(a.Id), 200, "", models.RoleKaryawan, "/portal", dupA, a.Id},
 		{"duplicate resolves B", "duplicate", "tenant-b-pass", companyParam(b.Id), 200, "", models.RoleAdminAnper, "/dashboard", dupB, b.Id},
-		{"duplicate has no default tenant", "duplicate", "tenant-a-pass", "", 401, invalid, "", "", 0, 0},
+		{"duplicate has no default tenant", "duplicate", "tenant-a-pass", "", 400, missing, "", "", 0, 0},
 		{"duplicate cannot cross scopes", "duplicate", "tenant-b-pass", companyParam(a.Id), 401, invalid, "", "", 0, 0},
 		{"overlapping badge stays tenant", "holding", "tenant-shadow", companyParam(b.Id), 200, "", models.RoleKaryawan, "/portal", shadow, b.Id},
 		{"inactive global", "hold-off", "off-pass", "", 403, "Akun Anda tidak aktif.", "", "", 0, 0},
 		{"inactive tenant account", "emp-off", "off-pass", companyParam(a.Id), 403, "Akun Anda tidak aktif.", "", "", 0, 0},
 		{"inactive company", "company-off", "off-pass", companyParam(inactive.Id), 403, middleware.InactiveCompanyMessage, "", "", 0, 0},
-		{"duplicate global badge fails closed", "ambiguous", "global-a-pass", "", 401, invalid, "", "", 0, 0},
+		{"duplicate global badge fails closed", "ambiguous", "global-a-pass", "", 400, missing, "", "", 0, 0},
 		{"shared credentials cannot elevate explicit tenant", "same-credentials", "equal-pass", companyParam(b.Id), 200, "", models.RoleKaryawan, "/portal", collision, b.Id},
-		{"shared credentials ambiguous without selection", "same-credentials", "equal-pass", "", 401, invalid, "", "", 0, 0},
+		{"shared credentials ambiguous without selection", "same-credentials", "equal-pass", "", 400, missing, "", "", 0, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			payload := fmt.Sprintf(`{"badge_number":%q,"password":%q%s}`, tt.badge, tt.pass, tt.companyParam)

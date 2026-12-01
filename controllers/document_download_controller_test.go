@@ -198,7 +198,7 @@ func TestDownloadDocumentPdfAccess(t *testing.T) {
 			}
 
 			if got.BadgeNumber != "1002" || got.Name != "Staf SDM Demo" ||
-				got.CompanyName != "PT Sri Melamin Rejeki" {
+				got.CompanyName != "PT Sri Melamin Rejeki" || got.GeneratedBy != defaultPublicURL {
 				t.Fatalf("identitas stempel salah: %+v", *got)
 			}
 			if got.DownloadAt.Location() != wibZone {

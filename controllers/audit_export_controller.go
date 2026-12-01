@@ -39,7 +39,8 @@ func ExportAuditLogs(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		claims := middleware.Claims(c)
-		if (claims.Role != models.RoleAdminAnper && claims.Role != models.RoleSuperAdmin) || claims.CompanyID == 0 {
+		isSuperAdmin := claims.Role == models.RoleSuperAdmin
+		if (claims.Role != models.RoleAdminAnper && !isSuperAdmin) || (!isSuperAdmin && claims.CompanyID == 0) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"status": "error", "message": "Ekspor memerlukan akun admin dengan perusahaan yang valid"})
 			return
 		}
@@ -48,7 +49,7 @@ func ExportAuditLogs(db *gorm.DB) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Query string tidak valid"})
 			return
 		}
-		for _, key := range [...]string{"format", "action", "search", "start_date", "end_date"} {
+		for _, key := range [...]string{"format", "action", "search", "start_date", "end_date", "company_id"} {
 			if len(params[key]) > 1 {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"status": "error", "message": key + " tidak boleh dikirim lebih dari sekali"})
 				return
@@ -59,14 +60,29 @@ func ExportAuditLogs(db *gorm.DB) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"status": "error", "message": "format harus xlsx atau csv"})
 			return
 		}
+		targetCompanyID := claims.CompanyID
+		if isSuperAdmin && targetCompanyID == 0 {
+			if rawCompanyID := strings.TrimSpace(c.Query("company_id")); rawCompanyID != "" {
+				parsedID, parseErr := strconv.ParseInt(rawCompanyID, 10, 64)
+				if parseErr != nil || parsedID < 1 {
+					c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"status": "error", "message": "company_id harus bilangan bulat positif"})
+					return
+				}
+				targetCompanyID = uint(parsedID)
+			}
+		}
 		ctx := c.Request.Context()
 		conn := db.WithContext(ctx)
-		base, message := filterAuditLogs(c, conn.Table("document_access_logs AS l").
+		query := conn.Table("document_access_logs AS l").
 			Joins("JOIN users AS u ON u.id = l.user_id").
 			Joins("JOIN companies AS co ON co.id = u.company_id").
 			Joins("JOIN documents AS d ON d.id = l.document_id AND d.company_id = u.company_id").
 			Joins("LEFT JOIN departments AS dept ON dept.id = u.department_id AND dept.company_id = u.company_id").
-			Where("u.company_id = ? AND l.action IN (?, ?)", claims.CompanyID, audit.ActionView, audit.ActionDownload), false)
+			Where("l.action IN (?, ?)", audit.ActionView, audit.ActionDownload)
+		if targetCompanyID > 0 {
+			query = query.Where("u.company_id = ?", targetCompanyID)
+		}
+		base, message := filterAuditLogs(c, query, false)
 		if message != "" {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"status": "error", "message": message})
 			return
@@ -79,14 +95,18 @@ func ExportAuditLogs(db *gorm.DB) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Ekspor sedang penuh. Silakan coba lagi."})
 			return
 		}
-		var company models.Company
-		switch err := conn.Select("code").Take(&company, "id = ?", claims.CompanyID).Error; {
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"status": "error", "message": "Perusahaan tidak valid"})
-			return
-		case err != nil:
-			internalError(c)
-			return
+		companyCode := "HOLDING"
+		if targetCompanyID > 0 {
+			var company models.Company
+			switch err := conn.Select("code").Take(&company, "id = ?", targetCompanyID).Error; {
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"status": "error", "message": "Perusahaan tidak valid"})
+				return
+			case err != nil:
+				internalError(c)
+				return
+			}
+			companyCode = company.Code
 		}
 
 		// Finish the report before committing headers, so generation errors never return a partial file as HTTP 200.
@@ -119,9 +139,9 @@ func ExportAuditLogs(db *gorm.DB) gin.HandlerFunc {
 				return r
 			}
 			return '_'
-		}, company.Code)
+		}, companyCode)
 		if code == "" {
-			code = strconv.FormatUint(uint64(claims.CompanyID), 10)
+			code = strconv.FormatUint(uint64(targetCompanyID), 10)
 		}
 		filename := "Audit_Log_" + code + "_" + time.Now().In(wibZone).Format(time.DateOnly) + "." + format
 		mediaType := "text/csv; charset=utf-8"

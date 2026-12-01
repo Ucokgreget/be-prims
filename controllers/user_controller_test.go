@@ -60,7 +60,7 @@ func TestCreateUserInsertResult(t *testing.T) {
 			w := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(w)
 			c.Set(middleware.ClaimsKey, &middleware.AuthClaims{CompanyID: 2})
-			c.Request = httptest.NewRequest(http.MethodPost, "/users", strings.NewReader(`{"badge_number":"B123","name":"Test User","jabatan":"Staff","id_department":3,"role":"KARYAWAN","password":"password123"}`))
+			c.Request = httptest.NewRequest(http.MethodPost, "/users", strings.NewReader(`{"badge_number":"B123","name":"Test User","jabatan":"Staff","id_department":3,"role":"KARYAWAN","password":"Password123!"}`))
 			c.Request.Header.Set("Content-Type", "application/json")
 			CreateUser(db)(c)
 

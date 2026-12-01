@@ -128,6 +128,13 @@ func CreateAdminAnper(db *gorm.DB) gin.HandlerFunc {
 			})
 			return
 		}
+		if msg := validatePasswordComplexity(input.Password); msg != "" {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": msg,
+			})
+			return
+		}
 
 		var company models.Company
 		if err := db.Where("id = ? AND status = ?", input.CompanyID, "active").First(&company).Error; err != nil {
@@ -223,6 +230,10 @@ func AdminAnperResetPassword(db *gorm.DB) gin.HandlerFunc {
 		var input request.AdminAnperResetPasswordRequest
 		if err := c.ShouldBindJSON(&input); err != nil || validate.Struct(&input) != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Invalid input"})
+			return
+		}
+		if msg := validatePasswordComplexity(input.NewPassword); msg != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": msg})
 			return
 		}
 

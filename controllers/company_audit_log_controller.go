@@ -17,10 +17,11 @@ import (
 )
 
 type companyAuditUser struct {
-	ID          uint    `json:"id"`
-	Name        *string `json:"name"`
-	BadgeNumber *string `json:"badge_number"`
-	Jabatan     *string `json:"jabatan"`
+	ID             uint    `json:"id"`
+	Name           *string `json:"name"`
+	BadgeNumber    *string `json:"badge_number"`
+	Jabatan        *string `json:"jabatan"`
+	DepartmentName *string `json:"department_name"`
 }
 
 type companyAuditLogItem struct {
@@ -66,6 +67,7 @@ func GetCompanyAuditLogs(db *gorm.DB) gin.HandlerFunc {
 		base := db.WithContext(c.Request.Context()).Table("document_access_logs AS l").
 			Joins("JOIN documents AS d ON d.id = l.document_id").
 			Joins("LEFT JOIN users AS u ON u.id = l.user_id AND u.company_id = d.company_id").
+			Joins("LEFT JOIN departments AS dept ON dept.id = u.department_id AND dept.company_id = d.company_id").
 			Where("d.company_id = ? AND l.action IN (?, ?)", companyID, audit.ActionView, audit.ActionDownload)
 		base, message := filterAuditLogs(c, base, true)
 		if message != "" {
@@ -82,7 +84,7 @@ func GetCompanyAuditLogs(db *gorm.DB) gin.HandlerFunc {
 		}
 		logs := []companyAuditLogItem{}
 		if err := base.
-			Select("l.id, l.action, l.accessed_at, l.ip_address, l.user_id, u.name AS user_name, u.badge_number AS user_badge_number, u.jabatan AS user_jabatan, d.id AS document_id, d.uuid AS document_uuid, d.document_number AS document_document_number, d.title AS document_title").
+			Select("l.id, l.action, l.accessed_at, l.ip_address, l.user_id, u.name AS user_name, u.badge_number AS user_badge_number, u.jabatan AS user_jabatan, dept.name AS user_department_name, d.id AS document_id, d.uuid AS document_uuid, d.document_number AS document_document_number, d.title AS document_title").
 			Order("l.accessed_at DESC, l.id DESC").
 			Offset((page - 1) * limit).Limit(limit).Find(&logs).Error; err != nil {
 			internalError(c)

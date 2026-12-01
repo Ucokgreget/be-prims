@@ -23,15 +23,21 @@ func TestDocumentCatalogAuth(t *testing.T) {
 	t.Setenv("JWT_SECRET", "catalog-auth-test-secret")
 	router := gin.New()
 	mustCompanyOK(t, SetupRouter(router, dryRunSecurityDB(t), nil))
-	for _, path := range []string{catalogURL, adminDocumentsURL, "/api/v1/portal/departments"} {
+	for _, path := range []string{catalogURL, adminDocumentsURL, "/api/v1/portal/departments", "/api/v1/portal/tags"} {
 		if rec := requestCompanyRoute(router, http.MethodGet, path, "", "", nil); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s without a token: %d %s", path, rec.Code, rec.Body)
 		}
+	}
+	if rec := requestCompanyRoute(router, http.MethodDelete, "/api/v1/document/13", "", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("DELETE /api/v1/document/13 without a token: %d %s", rec.Code, rec.Body)
 	}
 	token, _, err := middleware.GenerateToken(middleware.AuthClaims{Role: models.RoleKaryawan, CompanyID: 7})
 	mustCompanyOK(t, err)
 	if rec := requestCompanyRoute(router, http.MethodGet, adminDocumentsURL, token, "", nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("employee at admin endpoint: %d %s", rec.Code, rec.Body)
+	}
+	if rec := requestCompanyRoute(router, http.MethodDelete, "/api/v1/document/13", token, "", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("employee at delete document endpoint: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -138,7 +144,7 @@ func TestDocumentCatalogSQLServer(t *testing.T) {
 	combined := "?search=GRANULASI&hierarchy_level=LEVEL_2&id_category=10&id_department=2&start_date=2026-10-01&" +
 		"end_date=2026-10-31&allow_download=false&company_id=8&is_private=true"
 	got := catalog(employee, combined, 1, 10, 1, 1, 1)[0]
-	if got.DepartmentName == nil || *got.DepartmentName != "Produksi" || got.HierarchyLevel != "LEVEL_2" || got.AllowDownload ||
+	if got.DepartmentName == nil || *got.DepartmentName != "Arsip, Produksi" || got.HierarchyLevel != "LEVEL_2" || got.AllowDownload ||
 		got.PublicationDate != "2026-10-31" || got.CategoryName != "SOP" || got.DocumentNumber != "SOP/001" || got.Title != "SOP Granulasi" {
 		t.Fatalf("incorrect catalog metadata: %+v", got)
 	}
@@ -149,7 +155,7 @@ func TestDocumentCatalogSQLServer(t *testing.T) {
 	catalog(employee, "?page=2&limit=2", 2, 2, 6, 3, 4, 3)
 	catalog(employee, "?page=4&limit=2", 4, 2, 6, 3)
 	all := catalog(employee, "", 1, 10, 6, 1, 9, 8, 4, 3, 2, 1)
-	if all[1].DepartmentName != nil || all[5].DepartmentName == nil || *all[5].DepartmentName != "Arsip" {
+	if all[1].DepartmentName != nil || all[5].DepartmentName == nil || *all[5].DepartmentName != "Arsip, Produksi" {
 		t.Fatalf("incorrect default department names: %+v", all)
 	}
 	sk := catalog(employee, "?hierarchy_level=SK_DIREKSI", 1, 10, 1, 1, 4)[0]

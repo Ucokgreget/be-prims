@@ -99,18 +99,23 @@ func GetDocumentCatalog(db *gorm.DB) gin.HandlerFunc {
 				return
 			}
 		}
-		for _, key := range []string{"id_category", "id_department"} {
+		for _, key := range []string{"id_category", "id_department", "id_tag"} {
 			if params.Has(key) {
 				id, err := strconv.ParseInt(params.Get(key), 10, 64)
 				if err != nil || id < 1 {
 					badFilter(key + " harus bilangan bulat positif")
 					return
 				}
-				if key == "id_category" {
+				switch key {
+				case "id_category":
 					base = base.Where("d.category_id = ?", id)
-				} else {
-					department = department.Where("dept.id = ?", id)
-					base = base.Where("EXISTS (?)", department.Session(&gorm.Session{}).Select("1"))
+				case "id_department":
+					base = base.Where("EXISTS (?)", department.Session(&gorm.Session{}).Where("dept.id = ?", id).Select("1"))
+				case "id_tag":
+					tagQuery := conn.Table("document_tags AS dt").
+						Where("dt.document_id = d.id AND dt.tag_id = ?", id).
+						Select("1")
+					base = base.Where("EXISTS (?)", tagQuery)
 				}
 			}
 		}
@@ -155,11 +160,43 @@ func GetDocumentCatalog(db *gorm.DB) gin.HandlerFunc {
 		items := []catalogDocument{}
 		if err := base.Select(`d.id, d.document_number, d.title, d.allow_download,
 			CONVERT(char(10), CAST(d.publication_date AS date), 23) AS publication_date, cat.name AS category_name,
-			CASE WHEN cat.level IS NULL THEN 'SK_DIREKSI' ELSE CONCAT('LEVEL_', cat.level) END AS hierarchy_level,
-			(?) AS department_name`, department.Select("TOP (1) dept.name").Order("dept.id"),
+			CASE WHEN cat.level IS NULL THEN 'SK_DIREKSI' ELSE CONCAT('LEVEL_', cat.level) END AS hierarchy_level`,
 		).Order("d.created_at DESC, d.id DESC").Offset((page - 1) * limit).Limit(limit).Find(&items).Error; err != nil {
 			internalError(c)
 			return
+		}
+		if len(items) > 0 {
+			docIDs := make([]uint, len(items))
+			for i, item := range items {
+				docIDs[i] = item.ID
+			}
+			type docDeptRow struct {
+				DocumentID uint
+				DeptID     uint
+				Name       string
+			}
+			var deptRows []docDeptRow
+			if err := conn.Table("document_departments AS dd").
+				Select("DISTINCT dd.document_id, dept.id AS dept_id, dept.name").
+				Joins("JOIN departments AS dept ON dept.id = dd.department_id AND dept.company_id = ?", companyID).
+				Where("dd.document_id IN ?", docIDs).
+				Order("dd.document_id ASC, dept.id ASC").
+				Scan(&deptRows).Error; err != nil {
+				internalError(c)
+				return
+			}
+			byDoc := make(map[uint][]string, len(items))
+			for _, row := range deptRows {
+				if name := strings.TrimSpace(row.Name); name != "" {
+					byDoc[row.DocumentID] = append(byDoc[row.DocumentID], name)
+				}
+			}
+			for i := range items {
+				if names := byDoc[items[i].ID]; len(names) > 0 {
+					joined := strings.Join(names, ", ")
+					items[i].DepartmentName = &joined
+				}
+			}
 		}
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,

@@ -143,11 +143,12 @@ func TestGlobalAuditLogsSQLServer(t *testing.T) {
 
 	for _, statement := range []string{
 		`CREATE TABLE companies (id bigint PRIMARY KEY, name nvarchar(150), code nvarchar(50));
-		 CREATE TABLE users (id bigint PRIMARY KEY, company_id bigint, name nvarchar(150), badge_number nvarchar(50));
+		 CREATE TABLE departments (id bigint PRIMARY KEY, company_id bigint, name nvarchar(100));
+		 CREATE TABLE users (id bigint PRIMARY KEY, company_id bigint, name nvarchar(150), badge_number nvarchar(50), department_id bigint);
 		 CREATE TABLE documents (id bigint PRIMARY KEY, title nvarchar(255), document_number nvarchar(50));
 		 CREATE TABLE document_access_logs (id bigint PRIMARY KEY, user_id bigint, document_id bigint, action nvarchar(20), accessed_at datetimeoffset, ip_address nvarchar(45));`,
 		`INSERT INTO companies VALUES (7, N'Anper A', N'A'), (8, N'Anper B', N'B');
-		 INSERT INTO users VALUES (1, 7, N'Ayu', N'A01'), (2, 8, N'Ayu', N'B01');
+		 INSERT INTO users VALUES (1, 7, N'Ayu', N'A01', NULL), (2, 8, N'Ayu', N'B01', NULL);
 		 INSERT INTO documents VALUES (3, N'Panduan', N'D03');
 		 INSERT INTO document_access_logs VALUES
 		 (10, 1, 3, N'DOWNLOAD', '2026-11-27T16:59:59+00:00', N'192.0.2.1'),

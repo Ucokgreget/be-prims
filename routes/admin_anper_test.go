@@ -42,7 +42,7 @@ func TestAdminAnperManagement(t *testing.T) {
 		}
 		return w.Body.Bytes()
 	}
-	const body = `{"new_password":"password-baru"}`
+	const body = `{"new_password":"PasswordBaru1!"}`
 	const inactive = `{"status":"inactive"}`
 	superadmin := token(t, 7, models.RoleSuperAdmin)
 	router := gin.New()
@@ -52,6 +52,7 @@ func TestAdminAnperManagement(t *testing.T) {
 	call(t, router, adminToken, "1/reset-password", body, http.StatusForbidden)
 	call(t, router, superadmin, "0/reset-password", body, http.StatusBadRequest)
 	call(t, router, superadmin, "1/reset-password", `{}`, http.StatusBadRequest)
+	call(t, router, superadmin, "1/reset-password", `{"new_password":"passwordku"}`, http.StatusBadRequest)
 	call(t, router, superadmin, "1/reset-password", fmt.Sprintf(`{"new_password":%q}`, strings.Repeat("é", 37)), http.StatusBadRequest)
 	call(t, router, "", "1/status", inactive, http.StatusUnauthorized)
 	call(t, router, adminToken, "1/status", inactive, http.StatusForbidden)
@@ -109,10 +110,10 @@ func TestAdminAnperManagement(t *testing.T) {
 		call(t, router, superadmin, resetPath, body, http.StatusOK)
 		var updated models.User
 		must(db.First(&updated, admin.Id).Error)
-		must(bcrypt.CompareHashAndPassword([]byte(updated.Password), []byte("password-baru")))
+		must(bcrypt.CompareHashAndPassword([]byte(updated.Password), []byte("PasswordBaru1!")))
 
 		must(db.Exec("ALTER TABLE audit_logs ADD CONSTRAINT ck_test_reject_actor CHECK (actor_id <> 8)").Error)
-		call(t, router, token(t, 8, models.RoleSuperAdmin), resetPath, `{"new_password":"tidak-tersimpan"}`, http.StatusInternalServerError)
+		call(t, router, token(t, 8, models.RoleSuperAdmin), resetPath, `{"new_password":"TidakTersimpan1!"}`, http.StatusInternalServerError)
 		var afterFailure, untouched models.User
 		must(db.First(&afterFailure, admin.Id).Error)
 		must(db.First(&untouched, other.Id).Error)

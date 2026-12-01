@@ -34,7 +34,9 @@ func TestAuditExportGuards(t *testing.T) {
 	}{
 		{"", "", 0, 401},
 		{models.RoleKaryawan, "", 1, 403},
-		{models.RoleSuperAdmin, "?company_id=1", 0, 403},
+		{models.RoleAdminAnper, "", 0, 403},
+		{models.RoleSuperAdmin, "?company_id=abc", 0, 400},
+		{models.RoleSuperAdmin, "?company_id=0", 0, 400},
 		{models.RoleAdminAnper, "?format=pdf", 1, 400},
 		{models.RoleAdminAnper, "?action=OTHER", 1, 400},
 		{models.RoleAdminAnper, "?start_date=2026-02-30", 1, 400},

@@ -88,8 +88,14 @@ func Stat(ctx context.Context, key string) (minio.ObjectInfo, error) {
 	return client.StatObject(ctx, bucket, key, minio.GetObjectOptions{})
 }
 
-func Delete(ctx context.Context, key []string) {
-	for _, key := range key {
+func Delete(ctx context.Context, keys []string) {
+	if client == nil {
+		return
+	}
+	for _, key := range keys {
+		if strings.TrimSpace(key) == "" {
+			continue
+		}
 		if err := client.RemoveObject(ctx, bucket, key, minio.RemoveObjectOptions{}); err != nil {
 			fmt.Fprintf(os.Stderr, "storage: failed to delete object: %q: %v\n", key, err)
 		}

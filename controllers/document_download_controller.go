@@ -8,6 +8,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -28,6 +29,7 @@ import (
 // (document_controller.go); sisa ruang untuk overhead object lama.
 const maxDownloadBytes = 32 << 20
 
+const defaultPublicURL = "https://prims.pusri.co.id"
 const downloadNotFoundMessage = "Data tidak ditemukan"
 
 // downloadLogTimeout membatasi INSERT log DOWNLOAD agar DB yang lambat tidak
@@ -109,6 +111,7 @@ func DownloadDocumentPdf(db *gorm.DB) gin.HandlerFunc {
 			Name:        claims.Name,
 			CompanyName: company.Name,
 			DownloadAt:  downloadedAt.In(wibZone),
+			GeneratedBy: publicURL(),
 		})
 		if err != nil {
 			fmt.Fprintf(gin.DefaultErrorWriter,
@@ -224,4 +227,11 @@ func attachmentDisposition(title string) string {
 		name += ".pdf"
 	}
 	return mime.FormatMediaType("attachment", map[string]string{"filename": name})
+}
+
+func publicURL() string {
+	if v := strings.TrimSpace(os.Getenv("PRIMS_PUBLIC_URL")); v != "" {
+		return v
+	}
+	return defaultPublicURL
 }

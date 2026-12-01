@@ -15,7 +15,7 @@ import (
 func GetTags(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var tags []models.Tag
-		if err := db.Order("name ASC").Find(&tags).Error; err != nil {
+		if err := db.WithContext(c.Request.Context()).Order("name ASC").Find(&tags).Error; err != nil {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 				"status":  "error",
 				"message": "Ada yang salah",
@@ -55,10 +55,19 @@ func CreateTag(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		name := html.EscapeString(strings.TrimSpace(input.Name))
+		trimmed := strings.TrimSpace(input.Name)
+		if trimmed == "" {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": "Nama tag tidak boleh kosong",
+			})
+			return
+		}
+		name := html.EscapeString(trimmed)
 
+		ctx := c.Request.Context()
 		var tag models.Tag
-		if err := db.Where("LOWER(name) = LOWER(?)", name).First(&tag).Error; err != nil {
+		if err := db.WithContext(ctx).Where("LOWER(name) = LOWER(?)", name).First(&tag).Error; err != nil {
 			if err != gorm.ErrRecordNotFound {
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 					"status":  "error",
@@ -66,9 +75,9 @@ func CreateTag(db *gorm.DB) gin.HandlerFunc {
 				})
 				return
 			}
-			// belum ada → buat baru
-			tag = models.Tag{Name: name, Description: html.EscapeString(input.Description)}
-			if err := db.Create(&tag).Error; err != nil {
+			// belum ada -> buat baru
+			tag = models.Tag{Name: name, Description: html.EscapeString(strings.TrimSpace(input.Description))}
+			if err := db.WithContext(ctx).Create(&tag).Error; err != nil {
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 					"status":  "error",
 					"message": "Ada yang salah",

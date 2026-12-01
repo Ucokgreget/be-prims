@@ -17,9 +17,8 @@ import (
 var validate = validator.New()
 
 const (
-	invalidCredentialMsg = "Nomor Badge atau password salah."
+	invalidCredentialMsg = "Nomor Badge, password, atau anak perusahaan yang Anda pilih tidak sesuai."
 	selectCompanyMsg     = "Silakan pilih anak perusahaan tempat Anda terdaftar."
-	wrongCompanyMsg      = "Nomor Badge Anda tidak terdaftar di anak perusahaan yang dipilih."
 	// Valid cost-10 hash used only to perform comparable work when no account can match.
 	dummyLoginHash = "$2y$10$eW/czuEAgN4/sR8m4jnvBuEBcZRDnq1r6kkZBMrDoAi5Lu391dnH6"
 )
@@ -45,13 +44,17 @@ func Login(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		if len(input.Password) > 72 || utf16Length(input.BadgeNumber) > 50 {
-			loginError(c, http.StatusUnauthorized, invalidCredentialMsg)
-			return
-		}
 		var companyID uint
 		if input.CompanyID != nil {
 			companyID = *input.CompanyID
+		}
+		if len(input.Password) > 72 || utf16Length(input.BadgeNumber) > 50 {
+			if companyID == 0 {
+				loginError(c, http.StatusBadRequest, selectCompanyMsg)
+			} else {
+				loginError(c, http.StatusUnauthorized, invalidCredentialMsg)
+			}
+			return
 		}
 		tenant, global, err := loginCandidates(db.WithContext(c.Request.Context()), input.BadgeNumber, companyID)
 		if err != nil {
@@ -66,11 +69,8 @@ func Login(db *gorm.DB) gin.HandlerFunc {
 			user = tenant
 		case globalOK && !tenantOK:
 			user = global
-		case tenantOK && !globalOK && companyID == 0:
+		case companyID == 0:
 			loginError(c, http.StatusBadRequest, selectCompanyMsg)
-			return
-		case tenantOK && !globalOK:
-			loginError(c, http.StatusUnauthorized, wrongCompanyMsg)
 			return
 		default:
 			loginError(c, http.StatusUnauthorized, invalidCredentialMsg)
