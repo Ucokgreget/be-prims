@@ -6,6 +6,7 @@ import (
 	"be-prims/request"
 	"errors"
 	"html"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -90,6 +91,50 @@ func ListUsers(db *gorm.DB) gin.HandlerFunc {
 				"total_records": total,
 				"total_pages":   (total + int64(limit) - 1) / int64(limit),
 			},
+		})
+	}
+}
+
+type superadminUserListItem struct {
+	ID          uint      `json:"id"`
+	BadgeNumber string    `json:"badge_number"`
+	Name        string    `json:"name"`
+	Jabatan     string    `json:"jabatan"`
+	Role        string    `json:"role"`
+	Status      string    `json:"status"`
+	CompanyID   uint      `json:"company_id"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func ListSuperadminUsers(db *gorm.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		page, pageErr := strconv.Atoi(c.DefaultQuery("page", "1"))
+		limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "10"))
+		if limitErr != nil || limit < 1 || limit > 100 {
+			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "limit harus bilangan bulat antara 1 dan 100"})
+			return
+		}
+		if pageErr != nil || page < 1 || page-1 > math.MaxInt32/limit {
+			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "page tidak valid atau terlalu besar"})
+			return
+		}
+
+		q := db.WithContext(c.Request.Context()).Model(&models.User{})
+		var total int64
+		items := []superadminUserListItem{}
+		if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+			internalError(c)
+			return
+		}
+		if err := q.Select("id", "badge_number", "name", "jabatan", "role", "status", "company_id", "created_at").
+			Order("created_at DESC, id DESC").Offset((page - 1) * limit).Limit(limit).Find(&items).Error; err != nil {
+			internalError(c)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"status": "success", "data": items,
+			"pagination": gin.H{"current_page": page, "limit": limit, "total": total},
 		})
 	}
 }

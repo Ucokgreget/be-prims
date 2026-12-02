@@ -74,6 +74,7 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 	superadmin.PUT("/companies/:id", controllers.UpdateCompany(db))
 	superadmin.PATCH("/companies/:id/status", controllers.UpdateCompanyStatus(db))
 
+	superadmin.GET("/user", controllers.ListSuperadminUsers(db))
 	superadmin.GET("/anper-admins", controllers.GetAllAdminAnper(db))
 	superadmin.POST("/anper-admins", controllers.CreateAdminAnper(db))
 	superadmin.PUT("/anper-admins/:id", controllers.UpdateAdminAnper(db))
