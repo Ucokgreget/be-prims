@@ -21,9 +21,10 @@ type User struct {
 	BadgeNumber  string     `json:"badge_number" gorm:"size:50;not null;uniqueIndex:uk_badge_company"`
 	Password     string     `json:"-" gorm:"size:255;not null"`
 	Jabatan      string     `json:"jabatan" gorm:"size:100"`
-	Role         string     `json:"role" gorm:"size:20;default:'KARYAWAN'"`
-	Status       string     `json:"status" gorm:"size:20;default:'active'"`
-	LastLoginAt  *time.Time `json:"last_login_at"`
+	Role               string     `json:"role" gorm:"size:20;default:'KARYAWAN'"`
+	Status             string     `json:"status" gorm:"size:20;default:'active'"`
+	MustChangePassword bool       `json:"must_change_password" gorm:"not null;default:false"`
+	LastLoginAt        *time.Time `json:"last_login_at"`
 	DepartmentID *uint      `json:"department_id"`
 	CompanyID    uint       `json:"company_id" gorm:"index;uniqueIndex:uk_badge_company"`
 	CreatedAt    time.Time  `json:"created_at"`

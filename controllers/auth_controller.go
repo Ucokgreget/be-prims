@@ -4,8 +4,10 @@ import (
 	"be-prims/middleware"
 	"be-prims/models"
 	"be-prims/request"
+	"errors"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -112,6 +114,10 @@ func Login(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
+		if user.MustChangePassword {
+			redirectTo = "/force-change-password"
+		}
+
 		now := time.Now().UTC()
 		_ = db.Model(&models.User{}).Where("id = ?", user.Id).UpdateColumn("last_login_at", now).Error
 		user.LastLoginAt = &now
@@ -120,11 +126,12 @@ func Login(db *gorm.DB) gin.HandlerFunc {
 			"status":  "success",
 			"message": "Login berhasil.",
 			"data": gin.H{
-				"token":       token,
-				"token_type":  "Bearer",
-				"expires_in":  expiresIn,
-				"redirect_to": redirectTo,
-				"user":        user,
+				"token":                token,
+				"token_type":           "Bearer",
+				"expires_in":           expiresIn,
+				"redirect_to":          redirectTo,
+				"must_change_password": user.MustChangePassword,
+				"user":                 user,
 			},
 		})
 	}
@@ -201,7 +208,133 @@ func Me(db *gorm.DB) gin.HandlerFunc {
 		c.JSON(http.StatusOK, gin.H{
 			"status":  "success",
 			"message": "OK",
-			"data":    gin.H{"user": user},
+			"data": gin.H{
+				"must_change_password": user.MustChangePassword,
+				"user":                 user,
+			},
+		})
+	}
+}
+
+// ForceChangePassword mengganti password awal akun dan mengubah flag must_change_password menjadi false.
+func ForceChangePassword(db *gorm.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
+
+		var input request.ForceChangePasswordRequest
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": "Password saat ini dan password baru wajib diisi.",
+			})
+			return
+		}
+		if strings.TrimSpace(input.CurrentPassword) == "" || strings.TrimSpace(input.NewPassword) == "" {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": "Password saat ini dan password baru wajib diisi.",
+			})
+			return
+		}
+		if len(input.CurrentPassword) > 72 || len(input.NewPassword) > 72 {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": "Password maksimal 72 karakter.",
+			})
+			return
+		}
+		if input.ConfirmPassword != "" && input.ConfirmPassword != input.NewPassword {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": "Konfirmasi password baru tidak cocok.",
+			})
+			return
+		}
+		if input.CurrentPassword == input.NewPassword {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": "Password baru tidak boleh sama dengan password saat ini.",
+			})
+			return
+		}
+		if msg := validatePasswordComplexity(input.NewPassword); msg != "" {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": msg,
+			})
+			return
+		}
+
+		claims := middleware.Claims(c)
+		ctx := c.Request.Context()
+
+		var user models.User
+		if err := db.WithContext(ctx).Preload("Department").Preload("Company").First(&user, claims.UserID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+					"status":  "error",
+					"message": "Akun tidak ditemukan atau sesi tidak valid.",
+				})
+				return
+			}
+			internalError(c)
+			return
+		}
+
+		if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(input.CurrentPassword)); err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": "Password sementara saat ini tidak sesuai.",
+			})
+			return
+		}
+
+		hash, err := bcrypt.GenerateFromPassword([]byte(input.NewPassword), bcrypt.DefaultCost)
+		if err != nil {
+			internalError(c)
+			return
+		}
+
+		if err := db.WithContext(ctx).Model(&models.User{}).Where("id = ?", user.Id).Updates(map[string]any{
+			"password":             string(hash),
+			"must_change_password": false,
+		}).Error; err != nil {
+			internalError(c)
+			return
+		}
+
+		user.MustChangePassword = false
+		var companyVersion int64
+		if user.Company != nil {
+			companyVersion = user.Company.AuthVersion
+		}
+		prepareAuthProfile(&user)
+
+		nextToken, expiresIn, err := middleware.GenerateToken(middleware.AuthClaims{
+			UserID:             user.Id,
+			BadgeNumber:        user.BadgeNumber,
+			Name:               user.Name,
+			Role:               user.Role,
+			CompanyID:          user.CompanyID,
+			CompanyAuthVersion: companyVersion,
+			DepartmentID:       user.DepartmentID,
+		})
+		if err != nil {
+			internalError(c)
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"status":  "success",
+			"message": "Password baru berhasil disimpan.",
+			"data": gin.H{
+				"token":                nextToken,
+				"token_type":           "Bearer",
+				"expires_in":           expiresIn,
+				"must_change_password": false,
+				"user":                 user,
+			},
 		})
 	}
 }

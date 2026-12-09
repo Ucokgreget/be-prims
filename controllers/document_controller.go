@@ -3,9 +3,11 @@ package controllers
 import (
 	"be-prims/middleware"
 	"be-prims/models"
+	"be-prims/request"
 	"be-prims/storage"
 	"context"
 	"errors"
+	"fmt"
 	"html"
 	"log"
 	"net/http"
@@ -148,6 +150,7 @@ func CreateDocument(db *gorm.DB) gin.HandlerFunc {
 			PublicationDate: input.PublicationDate,
 			IsPrivate:       input.IsPrivate,
 			AllowDownload:   input.AllowDownload,
+			Status:          models.StatusActive,
 			CategoryID:      input.CategoryID,
 			CompanyID:       claims.CompanyID,
 			CreatedBy:       claims.UserID,
@@ -342,5 +345,89 @@ func DeleteDocument(db *gorm.DB) gin.HandlerFunc {
 			"status":  "success",
 			"message": "Dokumen berhasil dihapus.",
 		})
+	}
+}
+
+// UpdateDocumentStatus menonaktifkan atau mengaktifkan kembali dokumen milik
+// perusahaan Admin Anper tanpa menghapus data file maupun riwayat audit trail.
+func UpdateDocumentStatus(db *gorm.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims := middleware.Claims(c)
+		if claims == nil || claims.CompanyID == 0 {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"status":  "error",
+				"message": "Perusahaan tidak valid.",
+			})
+			return
+		}
+
+		docID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+		if err != nil || docID == 0 {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": "ID dokumen tidak valid.",
+			})
+			return
+		}
+
+		var input request.UpdateUserStatusRequest
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"message": "Status harus active atau inactive.",
+			})
+			return
+		}
+
+		now := time.Now().UTC()
+		updatedBy := claims.UserID
+		err = db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&models.Document{}).
+				Where("id = ? AND company_id = ?", uint(docID), claims.CompanyID).
+				Updates(map[string]any{
+					"status":     input.Status,
+					"updated_by": &updatedBy,
+					"updated_at": &now,
+				})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return gorm.ErrRecordNotFound
+			}
+			verb := "mengaktifkan kembali"
+			if input.Status == models.StatusInactive {
+				verb = "menonaktifkan"
+			}
+			return tx.Create(&models.AuditLog{
+				ActorID: claims.UserID,
+				Message: fmt.Sprintf("Admin Anper %s dokumen ID %d", verb, docID),
+			}).Error
+		})
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
+				"status":  "error",
+				"message": "Dokumen tidak ditemukan.",
+			})
+		case err != nil:
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"status":  "error",
+				"message": "Gagal memperbarui status dokumen.",
+			})
+		default:
+			msg := "Dokumen berhasil diaktifkan kembali."
+			if input.Status == models.StatusInactive {
+				msg = "Dokumen berhasil dinonaktifkan."
+			}
+			c.JSON(http.StatusOK, gin.H{
+				"status":  "success",
+				"message": msg,
+				"data": gin.H{
+					"id":     uint(docID),
+					"status": input.Status,
+				},
+			})
+		}
 	}
 }

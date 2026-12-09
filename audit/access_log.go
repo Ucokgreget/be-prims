@@ -245,6 +245,10 @@ func (r *Recorder) persist(entry models.DocumentAccessLog) {
 		return
 	}
 
+	if entry.HostName == "" && entry.IpAddress != "" {
+		entry.HostName = ResolveClientHost(entry.IpAddress)
+	}
+
 	if err := r.db.Create(&entry).Error; err != nil {
 		log.Printf("audit: gagal mencatat %s doc=%d user=%d: %v",
 			entry.Action, entry.DocumentID, entry.UserID, err)

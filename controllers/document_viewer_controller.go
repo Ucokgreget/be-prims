@@ -222,7 +222,7 @@ func StreamDocumentPdf(db *gorm.DB, recorder *audit.Recorder) gin.HandlerFunc {
 		// ini, dan client yang memutus koneksi di tengah stream tetap terlacak
 		// (penting untuk fitur watermark/forensik). Penulisan berjalan asinkron
 		// sehingga tidak menambah latensi pembacaan PDF.
-		recordDocumentAccess(recorder, document, identity.UserID, clientIP(c, identity), audit.ActionView)
+		recordDocumentAccess(recorder, document, identity.UserID, clientIP(c, identity), c.Request.UserAgent(), audit.ActionView)
 
 		if _, err := io.Copy(c.Writer, stream); err != nil {
 			// Header sudah terkirim sehingga status tidak bisa diubah lagi.
@@ -317,6 +317,14 @@ func authorizePortalDocument(c *gin.Context, db *gorm.DB, identity viewerIdentit
 		return nil, false
 	}
 
+	if document.Status == models.StatusInactive && (requirePrivateShare || identity.Role != models.RoleAdminAnper) {
+		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
+			"status":  "error",
+			"message": notFoundMessage,
+		})
+		return nil, false
+	}
+
 	if document.IsPrivate && (requirePrivateShare || identity.Role != models.RoleAdminAnper) {
 		allowed, err := isDocumentSharedWith(db, document.Id, identity.UserID)
 		if err != nil {
@@ -345,12 +353,13 @@ func authorizePortalDocument(c *gin.Context, db *gorm.DB, identity viewerIdentit
 // tidak bisa menggagalkan pembacaan PDF. AccessedAt sengaja tidak diisi di
 // sini: recorder yang mencapnya saat Record dipanggil (waktu server saat aksi
 // terjadi), bukan saat worker sempat memproses antrean.
-func recordDocumentAccess(recorder *audit.Recorder, document *models.Document, userID uint, ip, action string) {
+func recordDocumentAccess(recorder *audit.Recorder, document *models.Document, userID uint, ip, userAgent, action string) {
 	recorder.Record(models.DocumentAccessLog{
 		DocumentID: document.Id,
 		UserID:     userID,
 		Action:     action,
 		IpAddress:  ip,
+		DeviceInfo: audit.ParseDeviceSummary(userAgent),
 	})
 }
 

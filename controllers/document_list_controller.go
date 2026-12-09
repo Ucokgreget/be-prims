@@ -21,6 +21,7 @@ type DocumentListItem struct {
 	CategoryName    string `json:"category_name"`
 	PublicationDate string `json:"publication_date"`
 	IsPrivate       bool   `json:"is_private"`
+	Status          string `json:"status"`
 	Visitors        int64  `json:"visitors"`
 	CreatedAt       string `json:"created_at"`
 	UploaderName    string `json:"uploader_name"`
@@ -75,6 +76,14 @@ func GetAllDocuments(db *gorm.DB) gin.HandlerFunc {
 			base = base.Where("documents.is_private = ?", true)
 		}
 
+		// status: active/inactive
+		switch c.Query("status") {
+		case models.StatusActive:
+			base = base.Where("(documents.status IS NULL OR documents.status = '' OR documents.status = ?)", models.StatusActive)
+		case models.StatusInactive:
+			base = base.Where("documents.status = ?", models.StatusInactive)
+		}
+
 		// total sebelum pagination (untuk meta)
 		var total int64
 		if err := base.Count(&total).Error; err != nil {
@@ -89,6 +98,7 @@ func GetAllDocuments(db *gorm.DB) gin.HandlerFunc {
 		if err := base.
 			Select("documents.id, documents.uuid, documents.title, documents.document_number, " +
 				"categories.name AS category_name, documents.publication_date, documents.is_private, " +
+				"COALESCE(NULLIF(documents.status, ''), 'active') AS status, " +
 				// visitors = jumlah karyawan UNIK yang membaca (action VIEW). Tanpa
 				// filter action, user yang hanya mengunduh ikut terhitung dan angka
 				// pada mockup Admin tidak sesuai definisi metrik.

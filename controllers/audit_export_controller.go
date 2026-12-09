@@ -30,7 +30,7 @@ var auditExportTooLarge = errors.New("data melebihi batas ekspor")
 
 var auditExportColumns = [...]string{
 	"No.", "Waktu Kejadian (WIB)", "No. Badge", "Nama Karyawan", "Departemen / Unit Kerja",
-	"Nomor Dokumen", "Judul Dokumen", "Tipe Aksi", "Alamat IP Pengakses",
+	"Nomor Dokumen", "Judul Dokumen", "Tipe Aksi", "Alamat IP Pengakses", "Host / Perangkat",
 }
 
 func ExportAuditLogs(db *gorm.DB) gin.HandlerFunc {
@@ -178,7 +178,7 @@ func writeAuditExport(ctx context.Context, output io.Writer, base *gorm.DB, form
 
 func spoolAuditRows(base *gorm.DB, output io.Writer, widths *[len(auditExportColumns)]int) error {
 	rows, err := base.Select(`l.accessed_at, u.badge_number, u.name, dept.name,
-		d.document_number, d.title, l.action, l.ip_address`).Order("l.accessed_at DESC, l.id DESC").Rows()
+		d.document_number, d.title, l.action, l.ip_address, l.host_name, l.device_info`).Order("l.accessed_at DESC, l.id DESC").Rows()
 	if err != nil {
 		return err
 	}
@@ -195,15 +195,22 @@ func spoolAuditRows(base *gorm.DB, output io.Writer, widths *[len(auditExportCol
 	budget := auditExportBudget
 	for n := 1; rows.Next(); n++ {
 		var accessedAt sql.NullTime
-		var badge, name, dept, number, title, action, ip sql.NullString
-		if err := rows.Scan(&accessedAt, &badge, &name, &dept, &number, &title, &action, &ip); err != nil {
+		var badge, name, dept, number, title, action, ip, hostName, deviceInfo sql.NullString
+		if err := rows.Scan(&accessedAt, &badge, &name, &dept, &number, &title, &action, &ip, &hostName, &deviceInfo); err != nil {
 			return err
 		}
 		date := ""
 		if accessedAt.Valid {
 			date = accessedAt.Time.In(wibZone).Format(time.DateTime)
 		}
-		record := []string{strconv.Itoa(n), date, badge.String, name.String, dept.String, number.String, title.String, action.String, ip.String}
+		hostOrDevice := strings.TrimSpace(hostName.String)
+		if hostOrDevice == "" || hostOrDevice == "-" {
+			hostOrDevice = strings.TrimSpace(deviceInfo.String)
+		}
+		if hostOrDevice == "" {
+			hostOrDevice = "-"
+		}
+		record := []string{strconv.Itoa(n), date, badge.String, name.String, dept.String, number.String, title.String, action.String, ip.String, hostOrDevice}
 		budget -= 128 // Include a per-row serialization allowance, even when metadata is blank.
 		for i, value := range record {
 			budget -= 2 * len(value)

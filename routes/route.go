@@ -66,6 +66,7 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 	auth := api.Group("/auth")
 	auth.POST("/login", controllers.Login(db))
 	auth.GET("/me", bearer, activeSession, activeCompany, controllers.Me(db))
+	auth.POST("/force-change-password", bearer, activeSession, activeCompany, controllers.ForceChangePassword(db))
 	auth.POST("/logout", bearer, activeSession, middleware.Logout(db))
 
 	superadmin := api.Group("/superadmin", bearer, activeSession, middleware.RequireRole(models.RoleSuperAdmin))
@@ -105,6 +106,7 @@ func SetupRouter(router *gin.Engine, db *gorm.DB, accessLog *audit.Recorder) err
 	admin.GET("/document", controllers.GetAllDocumentByCompany(db))
 	admin.GET("/document/:id", controllers.GetDocumentByIdByCompany(db))
 	admin.PATCH("/document/:id", controllers.UpdateDocument(db))
+	admin.PATCH("/document/:id/status", controllers.UpdateDocumentStatus(db))
 	admin.DELETE("/document/:id", controllers.DeleteDocument(db))
 
 	admin.GET("/admin/documents", controllers.GetAllDocuments(db))

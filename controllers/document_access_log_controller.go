@@ -37,6 +37,8 @@ type accessLogRow struct {
 	Name         string
 	BadgeNumber  string
 	IpAddress    string
+	HostName     string
+	DeviceInfo   string
 	ViewedAt     *time.Time
 	DownloadedAt *time.Time
 }
@@ -46,6 +48,8 @@ type accessLogItem struct {
 	Name         string     `json:"name"`
 	BadgeNumber  string     `json:"badge_number"`
 	IpAddress    string     `json:"ip_address"`
+	HostName     string     `json:"host_name"`
+	DeviceInfo   string     `json:"device_info"`
 	ViewedAt     *time.Time `json:"viewed_at"`
 	DownloadedAt *time.Time `json:"downloaded_at"`
 }
@@ -80,6 +84,8 @@ SELECT
     u.name,
     u.badge_number,
     last_ip.ip_address,
+    last_ip.host_name,
+    last_ip.device_info,
     agg.viewed_at,
     agg.downloaded_at
 FROM (
@@ -94,7 +100,7 @@ FROM (
 ) agg
 INNER JOIN users u ON u.id = agg.user_id AND u.company_id = ?
 OUTER APPLY (
-    SELECT TOP 1 l2.ip_address
+    SELECT TOP 1 l2.ip_address, l2.host_name, l2.device_info
     FROM document_access_logs l2
     WHERE l2.document_id = ? AND l2.user_id = agg.user_id AND l2.action IN (?, ?)
     ORDER BY l2.accessed_at DESC, l2.id DESC
@@ -163,6 +169,8 @@ func GetDocumentAccessLogs(db *gorm.DB) gin.HandlerFunc {
 				Name:         r.Name,
 				BadgeNumber:  r.BadgeNumber,
 				IpAddress:    r.IpAddress,
+				HostName:     r.HostName,
+				DeviceInfo:   r.DeviceInfo,
 				ViewedAt:     utcPtr(r.ViewedAt),
 				DownloadedAt: utcPtr(r.DownloadedAt),
 			}

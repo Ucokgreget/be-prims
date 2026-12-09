@@ -70,7 +70,9 @@ END;
 IF NOT EXISTS (SELECT 1 FROM sys.default_constraints AS dc
 	JOIN sys.columns AS c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
 	WHERE c.object_id = OBJECT_ID('companies') AND c.name = 'storage_quota_gb')
-	ALTER TABLE companies ADD CONSTRAINT DF_companies_storage_quota_gb DEFAULT (0) FOR storage_quota_gb;`).Error
+	ALTER TABLE companies ADD CONSTRAINT DF_companies_storage_quota_gb DEFAULT (0) FOR storage_quota_gb;
+
+UPDATE documents SET status = 'active' WHERE status IS NULL OR status = '';`).Error
 		if err != nil {
 			return fmt.Errorf("migrasi nama/kode/default kuota perusahaan (periksa NULL dan duplikat kode tanpa membedakan huruf besar/kecil): %w", err)
 		}

@@ -98,6 +98,14 @@ func GetPortalDocumentDetail(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
+		if document.Status == models.StatusInactive && claims.Role != models.RoleAdminAnper {
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
+				"status":  "error",
+				"message": "Dokumen tidak ditemukan",
+			})
+			return
+		}
+
 		if document.IsPrivate && claims.Role != models.RoleAdminAnper {
 			allowed, err := isDocumentSharedWith(db, document.Id, claims.UserID)
 			if err != nil {

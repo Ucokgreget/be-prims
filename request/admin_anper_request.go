@@ -9,7 +9,8 @@ type AdminAnperRequest struct {
 }
 
 type AdminAnperResetPasswordRequest struct {
-	NewPassword string `json:"new_password" validate:"required"`
+	NewPassword         string `json:"new_password" validate:"required"`
+	ForceChangePassword *bool  `json:"force_change_password"`
 }
 
 type UpdateAdminAnperRequest struct {

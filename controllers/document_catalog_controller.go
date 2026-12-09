@@ -69,7 +69,7 @@ func GetDocumentCatalog(db *gorm.DB) gin.HandlerFunc {
 		conn := db.WithContext(c.Request.Context())
 		base := conn.Table("documents AS d").
 			Joins("JOIN categories AS cat ON cat.id = d.category_id AND cat.company_id = d.company_id").
-			Where("d.company_id = ? AND d.is_private = ?", companyID, false)
+			Where("d.company_id = ? AND d.is_private = ? AND (d.status IS NULL OR d.status <> ?)", companyID, false, "inactive")
 		department := conn.Table("document_departments AS dd").
 			Joins("JOIN departments AS dept ON dept.id = dd.department_id AND dept.company_id = d.company_id").
 			Where("dd.document_id = d.id")

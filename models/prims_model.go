@@ -11,6 +11,7 @@ type Document struct {
 	PublicationDate time.Time  `json:"publication_date"`
 	IsPrivate       bool       `json:"is_private"`
 	AllowDownload   bool       `json:"allow_download"`
+	Status          string     `json:"status" gorm:"size:20;not null;default:'active'"`
 	CategoryID      uint       `json:"category_id"`
 	CompanyID       uint       `json:"company_id" gorm:"index"`
 	CreatedBy       uint       `json:"created_by"`
@@ -110,4 +111,6 @@ type DocumentAccessLog struct {
 	Action     string    `json:"action" gorm:"size:20;index:idx_access_log_lookup,priority:3"`
 	AccessedAt time.Time `json:"accessed_at" gorm:"index:idx_access_log_lookup,priority:4"`
 	IpAddress  string    `json:"ip_address" gorm:"size:45"` // cukup untuk IPv6 ber-zone
+	HostName   string    `json:"host_name" gorm:"size:255"`
+	DeviceInfo string    `json:"device_info" gorm:"size:120"`
 }

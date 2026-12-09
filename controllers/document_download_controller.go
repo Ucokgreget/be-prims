@@ -123,12 +123,15 @@ func DownloadDocumentPdf(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
+		ip := c.ClientIP()
 		if err := recordDownload(ctx, db, models.DocumentAccessLog{
 			DocumentID: document.Id,
 			UserID:     claims.UserID,
 			Action:     audit.ActionDownload,
 			AccessedAt: downloadedAt,
-			IpAddress:  c.ClientIP(),
+			IpAddress:  ip,
+			HostName:   audit.ResolveClientHost(ip),
+			DeviceInfo: audit.ParseDeviceSummary(c.Request.UserAgent()),
 		}); err != nil {
 			log.Printf("audit: gagal mencatat log download untuk doc_id %d user %d: %v", document.Id, claims.UserID, err)
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"status": "error", "message": "Gagal mencatat audit unduhan"})

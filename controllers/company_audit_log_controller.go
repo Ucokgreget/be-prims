@@ -29,6 +29,8 @@ type companyAuditLogItem struct {
 	Action     string            `json:"action"`
 	AccessedAt time.Time         `json:"accessed_at"`
 	IPAddress  string            `json:"ip_address"`
+	HostName   string            `json:"host_name"`
+	DeviceInfo string            `json:"device_info"`
 	User       companyAuditUser  `json:"user" gorm:"embedded;embeddedPrefix:user_"`
 	Document   accessLogDocument `json:"document" gorm:"embedded;embeddedPrefix:document_"`
 }
@@ -84,7 +86,7 @@ func GetCompanyAuditLogs(db *gorm.DB) gin.HandlerFunc {
 		}
 		logs := []companyAuditLogItem{}
 		if err := base.
-			Select("l.id, l.action, l.accessed_at, l.ip_address, l.user_id, u.name AS user_name, u.badge_number AS user_badge_number, u.jabatan AS user_jabatan, dept.name AS user_department_name, d.id AS document_id, d.uuid AS document_uuid, d.document_number AS document_document_number, d.title AS document_title").
+			Select("l.id, l.action, l.accessed_at, l.ip_address, l.host_name, l.device_info, l.user_id, u.name AS user_name, u.badge_number AS user_badge_number, u.jabatan AS user_jabatan, dept.name AS user_department_name, d.id AS document_id, d.uuid AS document_uuid, d.document_number AS document_document_number, d.title AS document_title").
 			Order("l.accessed_at DESC, l.id DESC").
 			Offset((page - 1) * limit).Limit(limit).Find(&logs).Error; err != nil {
 			internalError(c)

@@ -91,6 +91,8 @@ type globalAuditLogItem struct {
 	CreatedAt      time.Time `json:"created_at"`
 	ActionType     string    `json:"action_type"`
 	IPAddress      string    `json:"ip_address"`
+	HostName       string    `json:"host_name"`
+	DeviceInfo     string    `json:"device_info"`
 	CompanyName    string    `json:"company_name"`
 	CompanyCode    string    `json:"company_code"`
 	UserName       *string   `json:"user_name"`
@@ -176,6 +178,7 @@ func GetAuditLogs(db *gorm.DB) gin.HandlerFunc {
 		}
 		logs := []globalAuditLogItem{}
 		if err := base.Select(`al.id, al.accessed_at AS created_at, al.action AS action_type, al.ip_address,
+			al.host_name, al.device_info,
 			c.name AS company_name, c.code AS company_code, u.name AS user_name, u.badge_number,
 			dept.name AS department_name, d.title AS document_title, d.document_number`).
 			Order("al.accessed_at DESC, al.id DESC").Offset((page - 1) * limit).Limit(limit).Find(&logs).Error; err != nil {

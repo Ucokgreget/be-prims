@@ -38,7 +38,7 @@ func GetPortalCategories(db *gorm.DB) gin.HandlerFunc {
 		if err := query.
 			Select("categories.id, categories.name, categories.description, categories.level, categories.status, categories.company_id, "+
 				"COUNT(documents.id) AS active_documents").
-			Joins("LEFT JOIN documents ON documents.category_id = categories.id AND documents.company_id = categories.company_id AND documents.is_private = ?", false).
+			Joins("LEFT JOIN documents ON documents.category_id = categories.id AND documents.company_id = categories.company_id AND documents.is_private = ? AND (documents.status IS NULL OR documents.status <> ?)", false, models.StatusInactive).
 			Group("categories.id, categories.name, categories.description, categories.level, categories.status, categories.company_id").
 			Order("categories.level ASC, categories.name ASC").
 			Find(&items).Error; err != nil {
@@ -94,7 +94,7 @@ func GetPortalDocuments(db *gorm.DB) gin.HandlerFunc {
 
 		base, ok := filterCategoryLevel(c, db.WithContext(c.Request.Context()).Model(&models.Document{}).
 			Joins("JOIN categories ON categories.id = documents.category_id AND categories.company_id = documents.company_id").
-			Where("documents.company_id = ? AND documents.is_private = ? AND categories.status = ?", claims.CompanyID, false, models.StatusActive))
+			Where("documents.company_id = ? AND documents.is_private = ? AND categories.status = ? AND (documents.status IS NULL OR documents.status <> ?)", claims.CompanyID, false, models.StatusActive, models.StatusInactive))
 		if !ok {
 			return
 		}

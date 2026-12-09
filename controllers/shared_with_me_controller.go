@@ -88,7 +88,7 @@ func GetSharedWithMeDocuments(db *gorm.DB) gin.HandlerFunc {
 			Joins("INNER JOIN documents ON documents.id = document_shareds.document_id").
 			Joins("LEFT JOIN categories ON categories.id = documents.category_id").
 			Joins("LEFT JOIN users AS shared_users ON shared_users.id = document_shareds.shared_by").
-			Where("document_shareds.user_id = ? AND documents.company_id = ?", claims.UserID, claims.CompanyID)
+			Where("document_shareds.user_id = ? AND documents.company_id = ? AND (documents.status IS NULL OR documents.status <> ?)", claims.UserID, claims.CompanyID, models.StatusInactive)
 
 		// q: judul ATAU nomor dokumen
 		if q := c.Query("q"); q != "" {

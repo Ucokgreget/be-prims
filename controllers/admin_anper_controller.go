@@ -155,13 +155,14 @@ func CreateAdminAnper(db *gorm.DB) gin.HandlerFunc {
 		}
 
 		admin := models.User{
-			BadgeNumber: input.BadgeNumber,
-			Name:        html.EscapeString(input.Name),
-			Jabatan:     html.EscapeString(input.Jabatan),
-			Password:    string(hash),
-			Role:        "ADMIN_ANPER",
-			Status:      models.StatusActive,
-			CompanyID:   input.CompanyID,
+			BadgeNumber:        input.BadgeNumber,
+			Name:               html.EscapeString(input.Name),
+			Jabatan:            html.EscapeString(input.Jabatan),
+			Password:           string(hash),
+			Role:               "ADMIN_ANPER",
+			Status:             models.StatusActive,
+			MustChangePassword: true,
+			CompanyID:          input.CompanyID,
 		}
 
 		if err := db.Create(&admin).Error; err != nil {
@@ -183,10 +184,11 @@ func CreateAdminAnper(db *gorm.DB) gin.HandlerFunc {
 			"status":  "success",
 			"message": "Admin anper berhasil ditambahkan",
 			"data": gin.H{
-				"id":           admin.Id,
-				"badge_number": admin.BadgeNumber,
-				"name":         admin.Name,
-				"role":         admin.Role,
+				"id":                   admin.Id,
+				"badge_number":         admin.BadgeNumber,
+				"name":                 admin.Name,
+				"role":                 admin.Role,
+				"must_change_password": admin.MustChangePassword,
 			},
 		})
 	}
@@ -247,10 +249,18 @@ func AdminAnperResetPassword(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
+		forceChange := true
+		if input.ForceChangePassword != nil {
+			forceChange = *input.ForceChangePassword
+		}
+
 		actorID := middleware.Claims(c).UserID
 		err = db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 			result := tx.Model(&models.User{}).Where("id = ? AND role = ?", id, models.RoleAdminAnper).
-				UpdateColumn("password", string(hash))
+				Updates(map[string]any{
+					"password":             string(hash),
+					"must_change_password": forceChange,
+				})
 			if result.Error != nil {
 				return result.Error
 			}
