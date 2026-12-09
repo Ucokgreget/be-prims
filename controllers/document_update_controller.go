@@ -335,11 +335,8 @@ func UpdateDocument(db *gorm.DB) gin.HandlerFunc {
 		var uploadErr error
 		err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if replacementFile != nil {
-				deltaSize := replacementFile.Size - doc.Attachment.FileSize
-				if deltaSize > 0 {
-					if err := checkUploadQuota(tx, claims, deltaSize); err != nil {
-						return err
-					}
+				if err := checkUploadSession(tx, claims); err != nil {
+					return err
 				}
 			}
 
@@ -433,8 +430,6 @@ func UpdateDocument(db *gorm.DB) gin.HandlerFunc {
 				cancel()
 			}
 			switch {
-			case errors.Is(err, errCompanyQuotaExceeded):
-				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"status": "error", "message": "Kuota penyimpanan perusahaan telah penuh."})
 			case errors.Is(err, errCompanyUploadSession):
 				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"status": "error", "message": middleware.InactiveCompanyMessage})
 			default:

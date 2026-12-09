@@ -62,8 +62,8 @@ func TestCompanyLifecycleIntegration(t *testing.T) {
 	mustCompanyOK(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
-	// Start with the previous company schema, on any database collation.
-	mustCompanyOK(t, db.Exec(`CREATE TABLE companies (id bigint IDENTITY(1,1) PRIMARY KEY, name nvarchar(150), code nvarchar(50), status nvarchar(20) DEFAULT 'active', created_at datetimeoffset, updated_at datetimeoffset);
+	// Start with the deployed positive-only quota/default and preserve existing values.
+	mustCompanyOK(t, db.Exec(`CREATE TABLE companies (id bigint IDENTITY(1,1) PRIMARY KEY, name nvarchar(150), code nvarchar(50), status nvarchar(20) DEFAULT 'active', storage_quota_gb bigint NOT NULL DEFAULT 50 CONSTRAINT chk_companies_storage_quota_gb CHECK (storage_quota_gb > 0), created_at datetimeoffset, updated_at datetimeoffset);
 		CREATE UNIQUE INDEX idx_companies_code ON companies(code);
 		INSERT INTO companies (name,code) VALUES ('Legacy','LeGaCy');`).Error)
 	for range 2 {
@@ -91,7 +91,7 @@ func TestCompanyLifecycleIntegration(t *testing.T) {
 	admin, _, err := middleware.GenerateToken(middleware.AuthClaims{Role: models.RoleSuperAdmin, CompanyID: legacy.Id})
 	mustCompanyOK(t, err)
 	for _, body := range []string{
-		`{"name":" ","code":"A"}`, `{"name":"Anper","code":"A","storage_quota_gb":0}`,
+		`{"name":" ","code":"A"}`, `{"name":"Anper","code":"A","storage_quota_gb":-1}`,
 		`{"name":"Anper","code":"A","status":"active"}`, `{"name":"Anper","code":"A"} {}`,
 	} {
 		call("POST", companiesURL, admin, body, 400)
@@ -104,10 +104,15 @@ func TestCompanyLifecycleIntegration(t *testing.T) {
 		Success bool
 		Data    struct{ ID uint }
 	}
-	mustCompanyOK(t, json.Unmarshal(call("POST", companiesURL, admin, `{"name":"Anper QA","code":"QATEST","storage_quota_gb":1,"address":"Palembang"}`, 201), &created))
+	mustCompanyOK(t, json.Unmarshal(call("POST", companiesURL, admin, `{"name":"Anper QA","code":"QATEST","address":"Palembang"}`, 201), &created))
 	id := created.Data.ID
 	if !created.Success || id == 0 {
 		t.Fatalf("unexpected created company: %+v", created)
+	}
+	var unlimited models.Company
+	mustCompanyOK(t, db.First(&unlimited, id).Error)
+	if unlimited.StorageQuotaGB != 0 {
+		t.Fatalf("omitted quota must default to unlimited: %+v", unlimited)
 	}
 	marker, err := storage.Stat(t.Context(), storage.TenantPrefix(id))
 	mustCompanyOK(t, err)
@@ -121,6 +126,8 @@ func TestCompanyLifecycleIntegration(t *testing.T) {
 	}
 	call("PUT", path, admin, `{"name":"Anper QA","code":"lEgAcY","storage_quota_gb":1}`, 400)
 	call("PUT", path, admin, `{"name":"Anper Baru","code":"QANEW","storage_quota_gb":2,"address":""}`, 200)
+	call("PUT", path, admin, `{"name":"Anper Baru","code":"QANEW","storage_quota_gb":0}`, 200)
+	call("PUT", path, admin, `{"name":"Anper Baru","code":"QANEW"}`, 200)
 
 	hash, err := bcrypt.GenerateFromPassword([]byte("test-password"), bcrypt.MinCost)
 	mustCompanyOK(t, err)
@@ -166,13 +173,15 @@ func TestCompanyLifecycleIntegration(t *testing.T) {
 	mustCompanyOK(t, json.Unmarshal(uploaded.Body.Bytes(), &document))
 	var attachment models.Attachment
 	mustCompanyOK(t, db.Where("document_id = ?", document.Data.Id).Take(&attachment).Error)
-	if attachment.FilePath != "/uploads/"+storage.TenantPrefix(id)+document.Data.UUID+".pdf" {
-		t.Fatal(attachment.FilePath)
+	if attachment.FilePath != "/uploads/"+storage.TenantPrefix(id)+document.Data.UUID+".pdf" || attachment.FileSize != int64(len(pdf)) {
+		t.Fatalf("attachment path or original byte count lost: %+v", attachment)
 	}
 	// Simulate a large existing attachment via its stored byte count; no giant fixture needed.
 	mustCompanyOK(t, db.Model(&attachment).Update("file_size", 3<<30).Error)
-	if r := upload(); r.Code != 409 || !strings.Contains(r.Body.String(), "storage_quota_exceeded") {
-		t.Fatalf("quota: %d %s", r.Code, r.Body)
+	// A legacy positive quota must not block uploads either.
+	call("PUT", path, admin, `{"name":"Anper Baru","code":"QANEW","storage_quota_gb":2}`, 200)
+	if r := upload(); r.Code != 201 {
+		t.Fatalf("upload over former quota: %d %s", r.Code, r.Body)
 	}
 	var list struct {
 		Data []struct {
@@ -190,19 +199,19 @@ func TestCompanyLifecycleIntegration(t *testing.T) {
 	if list.Pagination.Total != 1 || list.Pagination.Page != 1 || list.Pagination.Limit != 1 || len(list.Data) != 1 {
 		t.Fatalf("list pagination: %+v", list)
 	}
-	if c := list.Data[0]; c.ID != id || c.StorageQuota != 2 || c.Bytes != 3<<30 || c.GB != 3 || c.Users != 1 || c.Documents != 1 || c.Address != "" {
+	if c := list.Data[0]; c.ID != id || c.StorageQuota != 2 || c.Bytes != 3<<30+int64(len(pdf)) || c.GB != float64(c.Bytes)/(1<<30) || c.Users != 1 || c.Documents != 2 || c.Address != "" {
 		t.Fatalf("list aggregates: %+v", c)
 	}
 
-	// Only one PDF fits. The two requests must not both pass the same quota check.
+	// Both concurrent uploads must succeed even above the former quota.
 	mustCompanyOK(t, db.Model(&attachment).Update("file_size", 2<<30-len(pdf)).Error)
 	statuses := make(chan int, 2)
 	for range 2 {
 		go func() { statuses <- upload().Code }()
 	}
 	first, second := <-statuses, <-statuses
-	if !((first == 201 && second == 409) || (first == 409 && second == 201)) {
-		t.Fatalf("concurrent quota checks returned %d and %d", first, second)
+	if first != 201 || second != 201 {
+		t.Fatalf("concurrent unlimited uploads returned %d and %d", first, second)
 	}
 
 	docPath := "/api/v1/portal/documents/" + document.Data.UUID

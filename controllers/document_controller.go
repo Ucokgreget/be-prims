@@ -92,27 +92,17 @@ func GetDocumentByIdByCompany(db *gorm.DB) gin.HandlerFunc {
 	}
 }
 
-var (
-	errCompanyQuotaExceeded = errors.New("company storage quota exceeded")
-	errCompanyUploadSession = errors.New("company upload session revoked")
-)
+var errCompanyUploadSession = errors.New("company upload session revoked")
 
-func checkUploadQuota(tx *gorm.DB, claims *middleware.AuthClaims, size int64) error {
-	// Serialize quota checks and attachment inserts for this company only.
+func checkUploadSession(tx *gorm.DB, claims *middleware.AuthClaims) error {
+	// Keep the company lock until commit so deactivation cannot race an upload.
 	var company models.Company
-	if err := tx.Raw(`SELECT status, auth_version, storage_quota_gb
+	if err := tx.Raw(`SELECT status, auth_version
 		FROM companies WITH (UPDLOCK, HOLDLOCK) WHERE id = ?`, claims.CompanyID).Take(&company).Error; err != nil {
 		return err
 	}
 	if company.Status != models.StatusActive || company.AuthVersion != claims.CompanyAuthVersion {
 		return errCompanyUploadSession
-	}
-	var used int64
-	if err := companyStorageBytes(tx).Where("d.company_id = ?", claims.CompanyID).Find(&used).Error; err != nil {
-		return err
-	}
-	if size > int64(company.StorageQuotaGB)*bytesPerGB-used {
-		return errCompanyQuotaExceeded
 	}
 	return nil
 }
@@ -168,7 +158,7 @@ func CreateDocument(db *gorm.DB) gin.HandlerFunc {
 		var uploadErr error
 		ctx := c.Request.Context()
 		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := checkUploadQuota(tx, claims, input.Attachments.Size); err != nil {
+			if err := checkUploadSession(tx, claims); err != nil {
 				return err
 			}
 			if err := tx.Create(&document).Error; err != nil {
@@ -226,8 +216,6 @@ func CreateDocument(db *gorm.DB) gin.HandlerFunc {
 		})
 		if err != nil {
 			switch {
-			case errors.Is(err, errCompanyQuotaExceeded):
-				documentUploadError(c, http.StatusConflict, "storage_quota_exceeded", "Kuota penyimpanan perusahaan tidak mencukupi.", nil)
 			case errors.Is(err, errCompanyUploadSession):
 				documentUploadError(c, http.StatusUnauthorized, "session_revoked", "Sesi tidak berlaku. Silakan login kembali.", nil)
 			case uploadErr != nil:

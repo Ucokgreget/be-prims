@@ -137,7 +137,7 @@ func ListCompanies(db *gorm.DB) gin.HandlerFunc {
 
 func CreateCompany(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		company, ok := bindCompany(c, false)
+		company, ok := bindCompany(c)
 		if !ok {
 			return
 		}
@@ -164,7 +164,7 @@ func UpdateCompany(db *gorm.DB) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		company, ok := bindCompany(c, true)
+		company, ok := bindCompany(c)
 		if !ok {
 			return
 		}
@@ -223,7 +223,7 @@ func bindCompanyJSON(c *gin.Context, input any) bool {
 	return true
 }
 
-func bindCompany(c *gin.Context, updating bool) (models.Company, bool) {
+func bindCompany(c *gin.Context) (models.Company, bool) {
 	var input request.CompanyRequest
 	if !bindCompanyJSON(c, &input) {
 		return models.Company{}, false
@@ -236,8 +236,8 @@ func bindCompany(c *gin.Context, updating bool) (models.Company, bool) {
 		companyError(c, http.StatusBadRequest, "Kode perusahaan wajib diisi, maksimal 50 karakter.")
 	case utf16Length(company.Address) > 255:
 		companyError(c, http.StatusBadRequest, "Alamat perusahaan maksimal 255 karakter.")
-	case (updating && input.StorageQuotaGB == nil) || (input.StorageQuotaGB != nil && (*input.StorageQuotaGB < 1 || *input.StorageQuotaGB > math.MaxInt64/bytesPerGB)):
-		companyError(c, http.StatusBadRequest, "Kuota penyimpanan harus bilangan bulat positif dalam GB.")
+	case input.StorageQuotaGB != nil && *input.StorageQuotaGB < 0:
+		companyError(c, http.StatusBadRequest, "Kuota penyimpanan harus bilangan bulat nonnegatif; 0 berarti tidak dibatasi.")
 	default:
 		if input.StorageQuotaGB != nil {
 			company.StorageQuotaGB = *input.StorageQuotaGB

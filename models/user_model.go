@@ -45,7 +45,7 @@ type Company struct {
 	Id             uint      `json:"id" gorm:"primaryKey"`
 	Name           string    `json:"name" gorm:"size:150;not null"`
 	Code           string    `json:"code" gorm:"size:50;not null;uniqueIndex"`
-	StorageQuotaGB int       `json:"storage_quota_gb" gorm:"not null;default:50;check:storage_quota_gb > 0"`
+	StorageQuotaGB int       `json:"storage_quota_gb" gorm:"not null;default:0;check:storage_quota_gb >= 0"`
 	Address        string    `json:"address" gorm:"size:255"`
 	Status         string    `json:"status" gorm:"size:20;default:'active'"`
 	AuthVersion    int64     `json:"-" gorm:"not null;default:0"`

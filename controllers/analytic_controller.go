@@ -10,6 +10,7 @@ import (
 
 	"be-prims/audit"
 	"be-prims/models"
+	"be-prims/storage"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -21,6 +22,7 @@ type dashboardCompanyStorage struct {
 	Code           string `json:"code"`
 	StorageQuotaGB int64  `json:"storage_quota_gb"`
 	UsedBytes      int64  `json:"used_bytes"`
+	TotalDocuments int64  `json:"total_documents"`
 }
 
 func GetDashboardStatistic(db *gorm.DB) gin.HandlerFunc {
@@ -44,21 +46,16 @@ func GetDashboardStatistic(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		var usedBytes, totalQuotaGB int64
+		var usedBytes int64
 		if err := q.Model(&models.Attachment{}).
 			Select("COALESCE(SUM(CAST(file_size AS bigint)), 0)").Find(&usedBytes).Error; err != nil {
 			fail("Gagal menghitung total penyimpanan terpakai")
 			return
 		}
-		if err := q.Model(&models.Company{}).
-			Select("COALESCE(SUM(CAST(storage_quota_gb AS bigint)), 0)").Find(&totalQuotaGB).Error; err != nil {
-			fail("Gagal menghitung total kuota penyimpanan")
-			return
-		}
 
 		companiesStorage := []dashboardCompanyStorage{}
 		if err := q.Table("companies AS c").
-			Select("c.id, c.name, c.code, c.storage_quota_gb, COALESCE(SUM(CAST(a.file_size AS bigint)), 0) AS used_bytes").
+			Select("c.id, c.name, c.code, c.storage_quota_gb, COUNT(DISTINCT d.id) AS total_documents, COALESCE(SUM(CAST(a.file_size AS bigint)), 0) AS used_bytes").
 			Joins("LEFT JOIN documents AS d ON d.company_id = c.id").
 			Joins("LEFT JOIN attachments AS a ON a.document_id = d.id").
 			Group("c.id, c.name, c.code, c.storage_quota_gb").Order("c.id").
@@ -67,6 +64,7 @@ func GetDashboardStatistic(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
+		capacity := storage.GetCapacity(c.Request.Context())
 		c.JSON(http.StatusOK, gin.H{
 			"status": "success",
 			"data": gin.H{
@@ -74,8 +72,13 @@ func GetDashboardStatistic(db *gorm.DB) gin.HandlerFunc {
 				"total_documents": totalDocuments,
 				"total_users":     totalUsers,
 				"storage_usage": gin.H{
-					"used_bytes":     usedBytes,
-					"total_quota_gb": totalQuotaGB,
+					"used_bytes":           usedBytes,
+					"documents_used_bytes": usedBytes,
+					"server_total_bytes":   capacity.TotalCapacityBytes,
+					"server_used_bytes":    capacity.MinIOUsedBytes,
+					"server_free_bytes":    capacity.FreeBytes,
+					"usage_percent":        capacity.UsagePercent,
+					"minio_status":         capacity.MinIOStatus,
 				},
 				"companies_storage": companiesStorage,
 			},
