@@ -5,7 +5,7 @@ type CreateUserRequest struct {
 	Name         string `json:"name" binding:"required,max=150"`
 	Jabatan      string `json:"jabatan" binding:"required,max=100"`
 	DepartmentID uint   `json:"id_department" binding:"required"`
-	Role         string `json:"role" binding:"required,oneof=ADMIN_ANPER KARYAWAN"`
+	Role         string `json:"role" binding:"required,oneof=KARYAWAN"`
 	Password     string `json:"password" binding:"required,min=8"`
 }
 

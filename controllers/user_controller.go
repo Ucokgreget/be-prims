@@ -42,10 +42,11 @@ func ListUsers(db *gorm.DB) gin.HandlerFunc {
 		idDept := c.Query("id_department")
 		status := c.Query("status")
 
-		tx := db.Model(&models.User{}).Where("company_id = ?", claims.CompanyID)
+		tx := db.WithContext(c.Request.Context()).Model(&models.User{}).
+			Where("company_id = ? AND role = ?", claims.CompanyID, models.RoleKaryawan)
 
 		if search != "" {
-			tx = tx.Where("name ILIKE ? OR badge_number ILIKE ?", "%"+search+"%", "%"+search+"%")
+			tx = tx.Where("(LOWER(name) LIKE LOWER(?) OR LOWER(badge_number) LIKE LOWER(?))", "%"+search+"%", "%"+search+"%")
 		}
 		if idDept != "" {
 			tx = tx.Where("department_id = ?", idDept)
@@ -55,14 +56,20 @@ func ListUsers(db *gorm.DB) gin.HandlerFunc {
 		}
 
 		var total int64
-		tx.Count(&total)
+		if err := tx.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+			internalError(c)
+			return
+		}
 
 		var users []models.User
-		tx.Preload("Department").
+		if err := tx.Preload("Department").
 			Order("created_at DESC").
 			Offset((page - 1) * limit).
 			Limit(limit).
-			Find(&users)
+			Find(&users).Error; err != nil {
+			internalError(c)
+			return
+		}
 
 		items := make([]userListItem, len(users))
 		for i, u := range users {
@@ -186,7 +193,7 @@ func CreateUser(db *gorm.DB) gin.HandlerFunc {
 			Name:         html.EscapeString(input.Name),
 			Jabatan:      html.EscapeString(input.Jabatan),
 			Password:     string(hash),
-			Role:         input.Role,
+			Role:         models.RoleKaryawan,
 			Status:       models.StatusActive,
 			DepartmentID: &input.DepartmentID,
 			CompanyID:    claims.CompanyID,
@@ -257,6 +264,15 @@ func UpdateUserStatus(db *gorm.DB) gin.HandlerFunc {
 				"success":    false,
 				"message":    "Pengguna tidak ditemukan.",
 				"error_code": "NOT_FOUND",
+			})
+			return
+		}
+
+		if user.Role != models.RoleKaryawan {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"success":    false,
+				"message":    "Anda tidak diizinkan mengubah status akun Admin Anper atau Superadmin.",
+				"error_code": "FORBIDDEN",
 			})
 			return
 		}
